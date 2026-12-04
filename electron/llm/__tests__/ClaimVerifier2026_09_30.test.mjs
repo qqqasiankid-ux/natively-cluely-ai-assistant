@@ -43,15 +43,10 @@ describe('which turns are verified', () => {
   });
   test('Looking for work answers in one pass too: no turn is verified, heard or typed (2026-10-15)', () => {
     assert.equal(process.env.NATIVELY_CLAIM_VERIFIER_INTERVIEW, undefined, 'the comparison switch must be unset for this suite');
-    // The 2026-11-27 commitment-question experiment (ClaimVerifierCommitment2026_11_27) checks a SPOKEN "why leave?";
-    // switched off here, this is the 2026-10-15 decision as it stands without it.
-    process.env.NATIVELY_VERIFY_COMMITMENT = '0';
-    try {
-      for (const surface of ['spoken', 'typed', undefined]) {
-        assert.equal(claimVerifierKind({ modeId: 'looking-for-work', question: 'Why do you want to leave?', draft: 'x', surface }), null);
-        assert.equal(claimVerifierKind({ modeId: 'looking-for-work', question: 'What would you say is your biggest weakness?', draft: "I've had to work on scope, and on my last project I sat on a blocker too long.", surface }), null);
-      }
-    } finally { delete process.env.NATIVELY_VERIFY_COMMITMENT; }
+    for (const surface of ['spoken', 'typed', undefined]) {
+      assert.equal(claimVerifierKind({ modeId: 'looking-for-work', question: 'Why do you want to leave?', draft: 'x', surface }), null);
+      assert.equal(claimVerifierKind({ modeId: 'looking-for-work', question: 'What would you say is your biggest weakness?', draft: "I've had to work on scope, and on my last project I sat on a blocker too long.", surface }), null);
+    }
   });
   test('comparison switch on: every Looking-for-work turn is verified again', () => withInterviewPass(() => {
     for (const surface of ['spoken', 'typed', undefined]) assert.equal(claimVerifierKind({ modeId: 'looking-for-work', question: 'Why do you want to leave?', draft: 'x', surface }), 'personal');
@@ -93,7 +88,7 @@ describe('which turns are verified', () => {
     assert.equal(claimVerifierKind({ modeId: 'general', question: q, draft, surface: 'typed' }), null);
     assert.equal(claimVerifierKind({ modeId: 'general', question: q, draft }), null);
     assert.equal(claimVerifierKind({ modeId: 'general', question: 'How was your weekend?', draft: 'x', surface: 'typed' }), 'life');
-    assert.match(ENGINE, /claimVerifierKind\(\{ modeId: opts\.modeId, question: opts\.question, draft: opts\.answer, surface: 'spoken'(?:, noDocuments)?(?:, material: opts\.material)? \}\)/);
+    assert.match(ENGINE, /claimVerifierKind\(\{ modeId: opts\.modeId, question: opts\.question, draft: opts\.answer, surface: 'spoken'(?:, noDocuments)? \}\)/);
     assert.match(IPC, /claimVerifierKind\(\{ modeId: cvMode, question: String\(message \|\| ''\), draft: finalText, surface: 'typed' \}\)/);
   });
   test('the lecture and an unknown mode are never verified', () => {

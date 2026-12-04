@@ -63,11 +63,11 @@ test('minimize and close finish a pending opacity shield', () => {
     ['launcher', 'opacity', 1],
     ['overlay', 'opacity', 1],
     ['pill', 'opacity', 1],
-    ['overlay', 'alwaysOnTop', true, 'screen-saver'],
+    ['overlay', 'alwaysOnTop', true, 'floating'],
     ['launcher', 'opacity', 1],
     ['overlay', 'opacity', 1],
     ['pill', 'opacity', 1],
-    ['overlay', 'alwaysOnTop', true, 'screen-saver'],
+    ['overlay', 'alwaysOnTop', true, 'floating'],
   ]);
 });
 

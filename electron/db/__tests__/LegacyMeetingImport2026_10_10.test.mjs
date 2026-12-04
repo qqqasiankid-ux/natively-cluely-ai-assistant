@@ -446,7 +446,7 @@ describe('meetings in the old profile folder', () => {
     const result = await importLegacyMeetings(deps(file, { batchSize: 1, pause: async () => { dbMgr.close(); } }));
 
     assert.deepEqual({ status: result.status, imported: result.imported }, { status: 'interrupted', imported: 1 });
-    const reopened = new Sqlite(path.join(userData, 'natively.db'), { readonly: true });
+    const reopened = new Sqlite(path.join(userData, 'app.db'), { readonly: true });
     try {
       assert.deepEqual(reopened.prepare('SELECT id FROM meetings ORDER BY id').all().map((r) => r.id), ['a']);
       assert.equal(reopened.prepare('SELECT COUNT(*) AS n FROM app_state WHERE key = ?').get(LEGACY_IMPORT_SOURCES_KEY).n, 0, 'the old file is read again next launch');

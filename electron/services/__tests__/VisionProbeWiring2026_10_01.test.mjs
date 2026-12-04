@@ -21,6 +21,8 @@ require.cache[electronPath] = {
 };
 const { LLMHelper } = require(dist('LLMHelper.js'));
 const { VisionCapabilityStore, __setVisionCapabilityStore } = require(dist('llm/visionCapabilityStore.js'));
+// The probe's test image is held in memory (services/screen/volatileImages.ts), not written: "exists" means "is held".
+const { imageExists } = require(dist('services/screen/volatileImages.js'));
 
 let store;
 beforeEach(() => { store = new VisionCapabilityStore({ filePath: null }); __setVisionCapabilityStore(store); });
@@ -42,7 +44,7 @@ function helper(state = {}) {
 function withAdapters(h, reply) {
   const seen = [];
   const adapter = (name) => async function* (_prompt, _system, imagePaths) {
-    seen.push({ name, imagePaths: [...(imagePaths || [])], existed: (imagePaths || []).every((p) => fs.existsSync(p)) });
+    seen.push({ name, imagePaths: [...(imagePaths || [])], existed: (imagePaths || []).every((p) => imageExists(p)) });
     const r = typeof reply === 'function' ? reply(name) : reply;
     if (r instanceof Error) throw r;
     yield r;
@@ -56,7 +58,7 @@ function withAdapters(h, reply) {
   for (const name of ['streamWithDeepseek', 'streamWithGroqMultimodal', 'streamWithGroq', 'streamWithNatively', 'streamWithGeminiModel', 'streamWithClaudeMultimodal', 'streamWithClaude', 'streamWithOpenai']) {
     if (!Object.prototype.hasOwnProperty.call(h, name)) h[name] = record(name);
   }
-  h.streamWithOpenaiMultimodal = async function* (_prompt, imagePaths) { seen.push({ name: 'streamWithOpenaiMultimodal', imagePaths: [...imagePaths], existed: imagePaths.every((p) => fs.existsSync(p)) }); const r = typeof reply === 'function' ? reply('openai') : reply; if (r instanceof Error) throw r; yield r; };
+  h.streamWithOpenaiMultimodal = async function* (_prompt, imagePaths) { seen.push({ name: 'streamWithOpenaiMultimodal', imagePaths: [...imagePaths], existed: imagePaths.every((p) => imageExists(p)) }); const r = typeof reply === 'function' ? reply('openai') : reply; if (r instanceof Error) throw r; yield r; };
   return seen;
 }
 const settle = () => new Promise((r) => setTimeout(r, 30));
@@ -69,8 +71,9 @@ describe('setModel starts a test only when it should', () => {
     await settle();
     assert.equal(seen.length, 1);
     assert.equal(seen[0].name, 'streamWithFluxion');
-    assert.equal(seen[0].existed, true, 'the adapter was handed a file that exists');
-    assert.equal(fs.existsSync(seen[0].imagePaths[0]), false, 'and it is removed afterwards');
+    assert.equal(seen[0].existed, true, 'the adapter was handed an image that exists (in memory)');
+    assert.equal(fs.existsSync(seen[0].imagePaths[0]), false, 'it never existed as a file');
+    assert.equal(imageExists(seen[0].imagePaths[0]), false, 'and it is dropped afterwards');
     assert.deepEqual(store.tested('fluxion', '', 'glm-5.3')?.reads, false);
   });
   test('probing is off until enabled: tests and benchmarks never send one by accident', async () => {

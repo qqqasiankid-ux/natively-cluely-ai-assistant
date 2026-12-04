@@ -15,6 +15,7 @@ import { SwapLabel } from './SettingsRow';
 import { StaticPrice } from '../ui/StaticPrice';
 import { LIFETIME_LIST, LIFETIME_SALE, YEARLY_LIST, YEARLY_SALE, lifetimeSaleLabel, yearlySaleLabel } from '../../lib/lifetimeSale.mjs';
 import { CHECKOUT_URLS } from '../../config/urls';
+import { brandOrNeutral } from '../../lib/brandLabel.ts';
 
 // ─── Strong cubic-bezier easings (per emil-design-eng) ───────
 // Never use the weak default `ease` / `ease-in` for UI motion.
@@ -794,7 +795,7 @@ export const NativelyProSettings: React.FC<NativelyProSettingsProps> = ({
     if (packProPaused) {
         return (
             <p data-pack-pro-paused={packProPaused} className="text-[12px] text-text-secondary px-1 leading-snug">
-                {t('Your pack includes Natively Pro, paused while AI or transcription uses another provider. Switch both back to Natively API to turn Pro on again.')}
+                {t('Your pack includes ' + brandOrNeutral('Natively Pro', 'Pro') + ', paused while AI or transcription uses another provider. Switch both back to ' + brandOrNeutral('Natively API', 'Managed API') + ' to turn Pro on again.')}
             </p>
         );
     }
@@ -992,7 +993,7 @@ export const NativelyProSettings: React.FC<NativelyProSettingsProps> = ({
                         runs (lib/lifetimeSale.mjs). */}
                     <div className="pt-3" id="natively-pro-pricing" ref={proSeenRef}>
                         <div className="flex items-baseline justify-between gap-3 px-1 mb-2">
-                            <p className="text-[11px] font-medium text-text-tertiary uppercase tracking-[0.07em]">Natively Pro</p>
+                            <p className="text-[11px] font-medium text-text-tertiary uppercase tracking-[0.07em]">{brandOrNeutral('Natively Pro', 'Pro')}</p>
                             <span className="text-[11px] text-text-tertiary whitespace-nowrap">Use your own AI keys</span>
                         </div>
                         <div className="grid grid-cols-2 gap-3">

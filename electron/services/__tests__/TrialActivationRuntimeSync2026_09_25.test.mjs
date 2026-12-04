@@ -15,7 +15,7 @@
 //      ON MOUNT — kept showing the Pro gate on the Modes and Profile
 //      Intelligence managers.
 //
-// `set-natively-api-key` has always done this sync. The trial deliberately does
+// `set-app-api-key` has always done this sync. The trial deliberately does
 // NOT go through that handler (its Pro auto-activation would send the sentinel
 // to the server, have it refused, and revert the promotion), so it needs its
 // own call — which is what this file pins.

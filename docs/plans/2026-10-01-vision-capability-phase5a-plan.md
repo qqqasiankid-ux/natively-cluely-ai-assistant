@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** In the chat screenshot path, a selected OpenAI, Claude, Gemini, Groq, Natively or Antigravity model reads its own screenshot first when Natively knows it reads images. Each vendor's fixed vision model stays as a fallback. Today whichever key sorts first (usually OpenAI) answers another vendor's screenshot.
+**Goal:** In the chat screenshot path, a selected OpenAI, Claude, Gemini, Groq, Vexl or Antigravity model reads its own screenshot first when Vexl knows it reads images. Each vendor's fixed vision model stays as a fallback. Today whichever key sorts first (usually OpenAI) answers another vendor's screenshot.
 
 **Architecture:** The chain's seat building and ordering move out of `streamVisionWithFallback` into `buildVisionChain`, so the order can be recorded and compared. A pure function, `orderVisionCandidates` (`electron/llm/visionOrdering.ts`), decides the order: the selection's rung leads unless its circuit breaker is open, then health-ordered cloud rungs, then local ones. Phase 5b gives the screen-reading path the same function. Direct vendors gain a rung for the selected model. The Claude adapters stop sending a thinking setting to models that reject it.
 
@@ -147,7 +147,7 @@ const TIERS = [
 // Which providers have a key. Each name maps to the state that makes its rung possible.
 const KEYS = {
   openai: { _openaiClient: {} }, claude: { _claudeClient: {} }, gemini: { _client: {} }, groq: { _groqClient: {} },
-  natively: { hasNatively: () => true }, deepseek: { _deepseekClient: {} }, openrouter: { _openrouterClient: {} },
+  natively: { hasVexl: () => true }, deepseek: { _deepseekClient: {} }, openrouter: { _openrouterClient: {} },
   litellm: { _litellmClient: {} }, nvidia_nim: { _nvidiaNimClient: {} }, ninerouter: { _ninerouterClient: {} },
   fluxion: { hasFluxionCredential: () => true }, agentrouter: { hasAgentRouterCredential: () => true },
 };
@@ -172,7 +172,7 @@ function helper(keys, model) {
     litellmBaseURL: 'http://localhost:4000/v1', ninerouterBaseURL: 'http://localhost:20128/v1',
     visionHealth: new Map(), modelVersionManager: { getAllVisionTiers: () => TIERS },
     codexCliConfig: { enabled: false, model: 'gpt-5.5' }, isCodexAvailable: () => false, antigravityFallbackModel: () => null,
-    hasNatively: () => false, hasFluxionCredential: () => false, hasAgentRouterCredential: () => false,
+    hasVexl: () => false, hasFluxionCredential: () => false, hasAgentRouterCredential: () => false,
   });
   for (const k of keys) Object.assign(h, KEYS[k]);
   return h;
@@ -457,7 +457,7 @@ test('a model nothing is known about gets no rung of its own until its test pass
   assert.equal((await first(ALL, 'gpt-next-unknown')).ids[0], 'openai_selected');
   __setVisionCapabilityStore(new VisionCapabilityStore({ filePath: null }));
 });
-test('Natively selected leads; a Groq vision model selected leads with that model', async () => {
+test('Vexl selected leads; a Groq vision model selected leads with that model', async () => {
   assert.equal((await first(ALL, 'natively')).ids[0], 'natively');
   const g = await first(ALL, 'qwen/qwen3.8-27b');
   assert.equal(g.ids[0], 'groq');
@@ -567,7 +567,7 @@ node -e "…load the test's orders() the way the test does, diff against the fix
 ```bash
 npm run typecheck:electron
 git add electron/LLMHelper.ts electron/services/__tests__/VisionChainOrder2026_10_01.test.mjs
-git commit -m "feat(vision): a selected OpenAI, Claude, Gemini, Groq, Natively or Antigravity model reads its own screenshot first
+git commit -m "feat(vision): a selected OpenAI, Claude, Gemini, Groq, Vexl or Antigravity model reads its own screenshot first
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 ```
@@ -596,7 +596,7 @@ Omitting the field is valid for every model, so it is sent only where it is know
 ```js
 /**
  * `thinking: { type: 'disabled' }` goes only to Claude models known to accept it
- * (2026-10-01). Natively sent it on every native Claude request. Anthropic's
+ * (2026-10-01). Vexl sent it on every native Claude request. Anthropic's
  * docs: Fable 5 and Mythos 5 reject ANY thinking setting with a 400; Opus 5 and
  * Sonnet 5 accept "disabled" at high effort or below; nothing is documented for
  * the 5.5 models. Omitting the field is valid everywhere, so unknown ids omit.
@@ -604,7 +604,7 @@ Omitting the field is valid for every model, so it is sent only where it is know
  * screenshot, so a rejected parameter would fail every screenshot on it.
  *
  * NOT EXECUTED against Anthropic (no key in this environment): these pin the
- * request Natively builds.
+ * request Vexl builds.
  */
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
@@ -669,7 +669,7 @@ describe('the image adapter builds the request accordingly', () => {
  * valid for every model, while SENDING it to one that rejects it fails every
  * answer. Anthropic's docs (checked 2026-10-01): Fable 5 and Mythos 5 reject
  * any thinking setting with a 400; Opus 5 and Sonnet 5 accept "disabled" at
- * high effort or below (Natively sets no effort); the 5.5 models are not
+ * high effort or below (Vexl sets no effort); the 5.5 models are not
  * documented either way, so they omit. Claude 3 and 4.0–4.6 have always taken
  * it. Unknown and future ids omit.
  */

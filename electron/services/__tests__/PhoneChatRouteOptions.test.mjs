@@ -40,6 +40,12 @@ const distDir = (() => {
     '-p', path.join('electron', 'tsconfig.emit.json'),
     '--outDir', target,
   ], { cwd: repoRoot, stdio: 'pipe' }); } catch { /* expected */ }
+  // tsc emits no .mjs, but the electron code imports some from src/lib (examQuickAnswer.ts -> examMode.mjs);
+  // the esbuild bundle inlines them, this per-file tree must carry them.
+  fs.cpSync(path.join(repoRoot, 'src', 'lib'), path.join(target, 'src', 'lib'), {
+    recursive: true,
+    filter: (from) => fs.statSync(from).isDirectory() || from.endsWith('.mjs'),
+  });
   if (!fs.existsSync(path.join(target, 'electron/llm/index.js'))) {
     throw new Error('tsc emission failed — LLMHelper.js missing from isolated tree');
   }

@@ -15,6 +15,7 @@ import { OverlayBanner, OverlayBannerButton } from '../ui/OverlayBanner';
 import { guideOn, useGuide, useGuideKeys, useGuideLit } from './useGuide';
 import { DEMO_FILM_ANSWER_AFTER_MS, DEMO_FILM_QUIET_MS, DEMO_VIDEO_URL } from '../../lib/demoVideoUrl';
 import './guide.css';
+import { brandOrNeutral } from '../../lib/brandLabel.ts';
 
 const Keys: React.FC<{ keys: string[] }> = ({ keys }) => (
   <span className="ov-banner-keys">{keys.map((k, i) => <kbd key={i}>{k}</kbd>)}</span>
@@ -138,7 +139,7 @@ export function useOverlayGuide(opts: { whatToAnswer?: () => void } = {}): { wan
         <AppWindow strokeWidth={2.2} />,
         tr('This is your meeting overlay.'),
         pressPlay
-          ? tr('No sound yet? Press play on the Natively demo in your browser.')
+          ? tr('No sound yet? Press play on the ' + brandOrNeutral('Natively') + ' demo in your browser.')
           : tr('Answers, screenshots and chat show up here, over your call.'),
         <>
           {pressPlay && openFilm}
@@ -158,9 +159,9 @@ export function useOverlayGuide(opts: { whatToAnswer?: () => void } = {}): { wan
         <Pencil strokeWidth={2.2} />,
         tr('They just asked you something.'),
         heard
-          ? tr('Press the keys. Natively writes your reply from the conversation.')
+          ? tr('Press the keys. ' + brandOrNeutral('Natively') + ' writes your reply from the conversation.')
           : pressPlay
-            ? tr('No sound yet? Press play on the Natively demo in your browser.')
+            ? tr('No sound yet? Press play on the ' + brandOrNeutral('Natively') + ' demo in your browser.')
             : tr('Not on a call? Play any interview video, or ask a question out loud.'),
         <>
           {pressPlay && openFilm}
@@ -176,7 +177,7 @@ export function useOverlayGuide(opts: { whatToAnswer?: () => void } = {}): { wan
       node: banner(
         'screenshot',
         <Camera strokeWidth={2.2} />,
-        tr('Show Natively your screen.'),
+        tr('Show ' + brandOrNeutral('Natively') + ' your screen.'),
         <span className="guide-key-row">
           <span><Keys keys={keysFor('general:take-screenshot')} /> {tr('Whole screen')}</span>
           <span><Keys keys={keysFor('general:selective-screenshot')} /> {tr('Drag an area')}</span>
@@ -192,7 +193,7 @@ export function useOverlayGuide(opts: { whatToAnswer?: () => void } = {}): { wan
         'stop',
         <CircleStop strokeWidth={2.2} />,
         tr('Stop the meeting when you’re ready.'),
-        tr('Press the stop button ■ in the bar at the top. Natively writes up your notes.'),
+        tr('Press the stop button ■ in the bar at the top. ' + brandOrNeutral('Natively') + ' writes up your notes.'),
       ),
     };
   }

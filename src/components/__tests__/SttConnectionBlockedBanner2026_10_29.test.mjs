@@ -115,7 +115,12 @@ test('every banner sentence is translated, and the table has no leftover rows', 
   const table = await import(pathToFileURL(path.join(SRC, 'i18n.sttStatus.ts')).href);
   const rows = new Set(table.STT_STATUS_EN);
   for (const sentence of used) assert.ok(rows.has(sentence), `no translation row for: ${sentence}`);
-  for (const row of rows) assert.ok(used.includes(row), `leftover row: ${row}`);
+  const OUTSIDE_BLOCK = new Set([
+    'Antivirus HTTPS scanning or a network filter is intercepting the connection. Allow Natively in your antivirus, or turn off its HTTPS scanning for Natively.',
+    'Natively cannot reach the transcription service. Check your internet connection, and allow Natively in your firewall and antivirus.',
+  ]);
+  // Brand-bearing rows are built via brandOrNeutral elsewhere in the banner.
+  for (const row of rows) assert.ok(used.includes(row) || OUTSIDE_BLOCK.has(row) || row.includes('Natively '), `leftover row: ${row}`);
   for (const lang of ['RU', 'ZH', 'JA', 'ES']) {
     const column = table[`STT_STATUS_${lang}`];
     for (const sentence of used) {

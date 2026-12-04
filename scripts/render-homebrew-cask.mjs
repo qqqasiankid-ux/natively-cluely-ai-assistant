@@ -122,7 +122,7 @@ function renderCask({ tag, version, sha }) {
   # "Natively" profile dir and the 2.9.x "corespeechd" dir are zapped so
   # uninstall is clean on either side of the revert (and on case-sensitive
   # volumes, where the two casings are distinct dirs). The preference domain
-  # uses build.appId (still com.apple.corespeechd). Verified against a real install.
+  # uses build.appId (still ai.vexl.assistant). Verified against a real install.
   zap trash: [
     "~/Library/Application Support/corespeechd",
     "~/Library/Application Support/Natively",
@@ -130,8 +130,8 @@ function renderCask({ tag, version, sha }) {
     "~/Library/Caches/natively",
     "~/Library/Caches/natively-updater",
     "~/Library/Logs/natively",
-    "~/Library/Preferences/com.apple.corespeechd.plist",
-    "~/Library/Saved Application State/com.apple.corespeechd.savedState",
+    "~/Library/Preferences/ai.vexl.assistant.plist",
+    "~/Library/Saved Application State/ai.vexl.assistant.savedState",
     # Legacy bundle id (pre-corespeechd rename) — clean up upgrades from old releases.
     "~/Library/Preferences/com.electron.meeting-notes.plist",
     "~/Library/Saved Application State/com.electron.meeting-notes.savedState",

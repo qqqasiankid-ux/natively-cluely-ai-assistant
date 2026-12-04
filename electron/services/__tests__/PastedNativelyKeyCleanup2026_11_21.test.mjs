@@ -55,7 +55,7 @@ beforeEach(() => {
   fetched = [];
   // The server refuses the key: nothing is stored, and the call is recorded.
   globalThis.fetch = async (url, init) => {
-    fetched.push({ url: String(url), key: init?.headers?.['x-natively-key'] });
+    fetched.push({ url: String(url), key: init?.headers?.['x-app-key'] });
     return new Response(JSON.stringify({ ok: false, error: 'key_not_found' }), { status: 404 });
   };
 });

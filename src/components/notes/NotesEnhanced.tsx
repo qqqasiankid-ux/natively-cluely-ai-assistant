@@ -7,6 +7,7 @@ import { notesLabel, notesWereEdited } from '../meeting/notesView';
 import { templatePickerOptions } from '../meeting/notesFeedback';
 import { enhancedNotesMarkdown, enhancedOverview, enhancedSections, notesOutcome } from './notepadView';
 import { NotesTemplateMenu, type TemplatePick } from './NotesTemplateMenu';
+import { brandOrNeutral } from '../../lib/brandLabel.ts';
 
 /**
  * The notes after Stop, in the notepad (2026-10-20), as Granola turns the same
@@ -370,7 +371,7 @@ export const NotesEnhanced = forwardRef<NotesEnhancedHandle, {
                 setNeedsPro((prev) => { if (!prev.has(key)) return prev; const next = new Set(prev); next.delete(key); return next; });
             } else if (res?.error === 'pro_required') {
                 if (key) setNeedsPro((prev) => new Set(prev).add(key));
-                setNotice(req.kind === 'rewrite' ? 'These notes need Natively Pro to rewrite.' : `${req.name} notes need Natively Pro.`);
+                setNotice(req.kind === 'rewrite' ? 'These notes need ' + brandOrNeutral('Natively Pro', 'Pro') + ' to rewrite.' : `${req.name} notes need ${brandOrNeutral('Natively Pro', 'Pro')}.`);
             } else {
                 setNotice('Couldn’t rewrite the notes. Try again, or open the meeting.');
             }

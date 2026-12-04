@@ -42,6 +42,7 @@ import { OverlayChipContent, OverlayMockup, overlayChipClass, useOverlayAppearan
 import { Presence, SETTINGS_CARD, SettingsMenu, SettingsRow, SettingsSectionHeading } from './SettingsRow';
 import { useScreenshotPresetPrompt, DEFAULT_SCREENSHOT_PROMPT, SCREENSHOT_PRESET_PROMPT_MAX } from '../../lib/screenshotPrompt';
 import { failureText } from '../../lib/proRefusal.mjs';
+import { brandOrNeutral } from '../../lib/brandLabel.ts';
 
 /** The overlay card's width (OverlayMockup's w-[600px]); the preview scales it down to the page. */
 const MOCKUP_WIDTH = 600;
@@ -409,8 +410,8 @@ const StylePicker: React.FC<{ theme: MeetingInterfaceTheme; onChange: (theme: Me
 
 type Surface = 'overlay' | 'notepad';
 const SURFACES: { id: Surface; label: string; Icon: typeof AppWindow }[] = [
-    { id: 'overlay', label: 'Natively overlay', Icon: AppWindow },
-    { id: 'notepad', label: 'Natively notepad', Icon: NotebookPen },
+    { id: 'overlay', label: brandOrNeutral('Natively') + ' overlay', Icon: AppWindow },
+    { id: 'notepad', label: brandOrNeutral('Natively') + ' notepad', Icon: NotebookPen },
 ];
 /**
  * What meetings open, saved in main and read at every meeting start. Shown
@@ -591,11 +592,6 @@ const ANSWER_LENGTHS: Array<{ value: AnswerLength; label: string; description: s
     { value: 'longer', label: 'Longer', description: 'Fuller answers, 90–200 words' },
 ];
 
-// Shown instead of the length's own line when the active mode's Real-time
-// prompt sets the length ("Keep every answer under 40 words"): answers follow
-// the prompt, and the row would otherwise promise a length they do not use.
-const SET_BY_PROMPT_LINE = "Your mode's Real-time prompt sets the length";
-
 /**
  * How long live answers run, for the whole app (electron/llm/answerLength.ts).
  * It lived in the Modes editor, per mode, until Evin moved it here 2026-11-15.
@@ -609,16 +605,11 @@ const AnswerLengthRow: React.FC = () => {
     const t = useT();
     const [value, setValue] = useState<AnswerLength>('smart');
     const [note, setNote] = useState<string | null>(null);
-    // The active mode's Real-time prompt sets the length, so answers follow it, not this row (#794).
-    const [setByPrompt, setSetByPrompt] = useState(false);
     const cells = useRef<Array<HTMLButtonElement | null>>([]);
 
     useEffect(() => {
         window.electronAPI?.getAnswerLength?.()
-            .then((res) => {
-                if (res?.value) setValue(res.value);
-                setSetByPrompt(res?.setByRealtimePrompt === true);
-            })
+            .then((res) => { if (res?.value) setValue(res.value); })
             .catch(() => { /* reads as Smart, which is what answers then use */ });
     }, []);
 
@@ -683,8 +674,8 @@ const AnswerLengthRow: React.FC = () => {
             <SettingsRow
                 icon={<AlignLeft size={20} />}
                 title={t('Answer length')}
-                description={note ?? (setByPrompt ? t(SET_BY_PROMPT_LINE) : t(ANSWER_LENGTHS[index].description))}
-                descriptionKey={note ? 'note' : setByPrompt ? 'prompt' : value}
+                description={note ?? t(ANSWER_LENGTHS[index].description)}
+                descriptionKey={note ? 'note' : value}
                 control={control}
             />
         </div>

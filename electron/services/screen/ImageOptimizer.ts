@@ -7,7 +7,8 @@
 //   - re-encode PNG → JPEG (or WebP) with quality 78–88 to shrink base64 payloads
 //   - strip EXIF/metadata
 //   - enforce a hard max byte cap so we never blow past provider body limits
-//   - write the optimized copy to an app-owned temp dir, return path + stats
+//   - hold the optimized copy in memory only (volatileImages.ts) under a virtual
+//     path in an app-owned temp-dir namespace; nothing is written to disk
 //   - keep a small in-memory cache keyed by `${imageHash}|${profile}` so the same
 //     screenshot is not re-encoded twice in the same session
 //
@@ -20,11 +21,12 @@
 //     invoke `cleanup()` after the request completes, or rely on `cleanupAll()`
 //     at meeting end.
 
-import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { v4 as uuidv4 } from 'uuid';
 import sharp from 'sharp';
+import { zeroBuffer } from '../secureWipe';
+import { putVolatileImage, readImageBytes, statImage, imageExists } from './volatileImages';
 
 export type OptimizationProfile = 'fast' | 'balanced' | 'technical' | 'best';
 export type ProviderHint =
@@ -119,18 +121,15 @@ export class ImageOptimizer {
   private outputsByPath = new Map<string, { image: OptimizedImage; quality: number }>();
   // Files we own and may need to clean up. Keyed by cacheKey so we don't double-write.
   private ownedFiles = new Map<string, string>();
+  /** Outstanding uses per absolute output path; shared cache hits retain it. */
+  private references = new Map<string, number>();
 
   constructor(tempDirOverride?: string) {
-    this.tempDir = tempDirOverride || path.join(os.tmpdir(), 'natively-vision-optimized');
+    this.tempDir = tempDirOverride || path.join(os.tmpdir(), 'app-vision-optimized');
   }
 
-  async ensureTempDir(): Promise<void> {
-    try {
-      await fs.mkdir(this.tempDir, { recursive: true });
-    } catch (err: any) {
-      if (err?.code !== 'EEXIST') throw err;
-    }
-  }
+  /** Kept for callers: there is no directory to create — outputs live in memory (volatileImages.ts). */
+  async ensureTempDir(): Promise<void> {}
 
   /**
    * Optimize an image for a specific vision provider. Returns an OptimizedImage
@@ -152,6 +151,7 @@ export class ImageOptimizer {
 
     if (cacheKey && this.cache.has(cacheKey)) {
       const cached = this.cache.get(cacheKey)!;
+      this.retain(cached.path);
       return { ...cached, cacheHit: true };
     }
 
@@ -176,25 +176,34 @@ export class ImageOptimizer {
       && prior.image.byteSize <= maxBytes
       && prior.quality === quality) {
       if (await this.fileExists(prior.image.path)) {
+        this.retain(prior.image.path);
         return { ...prior.image, cacheHit: true };
       }
       // Gone from disk — forget it and fall through to a real encode.
       this.outputsByPath.delete(priorKey);
     }
 
-    await this.ensureTempDir();
-
     let originalStats: { size: number };
     try {
-      originalStats = await fs.stat(sourcePath);
+      originalStats = await statImage(sourcePath);
     } catch (err: any) {
       throw new Error(`ImageOptimizer: cannot stat source image: ${err?.message || err}`);
     }
 
-    const pipeline = sharp(sourcePath, { failOn: 'none' });
+    // Decode from bytes, not by path: the frame may exist only in memory, and a
+    // path-opened file stays locked on Windows until libvips lets go.
+    const sourceBytes = await readImageBytes(sourcePath);
+    let originalWidth = 0;
+    let originalHeight = 0;
+    let mimeType: OptimizedImage['mimeType'] = 'image/jpeg';
+    let buffer: Buffer;
+    let outputWidth = 0;
+    let outputHeight = 0;
+    try {
+    const pipeline = sharp(sourceBytes, { failOn: 'none' });
     const metadata = await pipeline.metadata();
-    const originalWidth = metadata.width ?? 0;
-    const originalHeight = metadata.height ?? 0;
+    originalWidth = metadata.width ?? 0;
+    originalHeight = metadata.height ?? 0;
 
     // Resize only if needed (Sharp's `withoutEnlargement` keeps small images intact).
     const resized = pipeline.resize({
@@ -207,14 +216,10 @@ export class ImageOptimizer {
     // Encode with selected format. We always strip metadata via `withMetadata({})`
     // not being called (Sharp drops metadata by default unless asked to keep it).
     let encoded;
-    let mimeType: OptimizedImage['mimeType'];
     let effectiveQuality = quality;
 
     // We may need to dial quality down to honor maxBytes. Allow up to 3 attempts.
     let attempt = 0;
-    let buffer: Buffer;
-    let outputWidth = 0;
-    let outputHeight = 0;
 
     while (true) {
       switch (format) {
@@ -247,18 +252,23 @@ export class ImageOptimizer {
       effectiveQuality = Math.max(60, effectiveQuality - 10);
       attempt++;
     }
+    } finally {
+      zeroBuffer(sourceBytes); // decoded; the source frame's private copy is no longer needed
+    }
 
     // Determine output extension from chosen format.
     const ext = format === 'jpeg' ? 'jpg' : format;
+    // A virtual path: the store owns `buffer` from here and zeroes it on cleanup().
     const outPath = path.join(this.tempDir, `${uuidv4()}.${ext}`);
-    await fs.writeFile(outPath, buffer);
+    const outputByteSize = buffer.byteLength;
+    putVolatileImage(outPath, buffer, { adopt: true, derived: true });
 
     const result: OptimizedImage = {
       path: outPath,
       mimeType,
       width: outputWidth,
       height: outputHeight,
-      byteSize: buffer.byteLength,
+      byteSize: outputByteSize,
       originalWidth,
       originalHeight,
       originalByteSize: originalStats.size,
@@ -268,13 +278,13 @@ export class ImageOptimizer {
       cacheHit: false,
     };
 
+    // Every output is owned, not just cached outputs. `cleanupAll()` must be
+    // able to securely remove uncached one-shot files too.
+    this.ownedFiles.set(cacheKey ?? outPath, outPath);
+    this.references.set(path.resolve(outPath), 1);
     if (cacheKey) {
       this.cache.set(cacheKey, result);
-      this.ownedFiles.set(cacheKey, outPath);
-      // Only recorded alongside an ownedFiles entry. Recording unconditionally
-      // put files in the reuse map that cleanupAll() — which walks ownedFiles —
-      // would never delete, leaking exactly the temp files this class promises
-      // to sweep. Both real double-encode call sites pass a cacheKey.
+      // Reuse only records outputs that are actually owned/tracked.
       this.outputsByPath.set(path.resolve(outPath), { image: result, quality });
     }
 
@@ -286,8 +296,8 @@ export class ImageOptimizer {
    * Caller decides whether to base64-encode; we return the raw buffer.
    */
   async getBuffer(optimized: OptimizedImage): Promise<Buffer> {
-    if (optimized.buffer) return optimized.buffer;
-    return await fs.readFile(optimized.path);
+    if (optimized.buffer) return Buffer.from(optimized.buffer);
+    return await readImageBytes(optimized.path);
   }
 
   /**
@@ -295,7 +305,11 @@ export class ImageOptimizer {
    */
   async getBase64(optimized: OptimizedImage): Promise<string> {
     const buf = await this.getBuffer(optimized);
-    return buf.toString('base64');
+    try {
+      return buf.toString('base64');
+    } finally {
+      zeroBuffer(buf); // don't retain pixel bytes in the source buffer
+    }
   }
 
   /**
@@ -310,8 +324,16 @@ export class ImageOptimizer {
    * Delete a specific optimized file when the caller is done with it.
    */
   async cleanup(optimized: OptimizedImage): Promise<void> {
+    const resolved = path.resolve(optimized.path);
+    const remaining = Math.max(0, (this.references.get(resolved) ?? 1) - 1);
+    if (remaining > 0) {
+      this.references.set(resolved, remaining);
+      return;
+    }
+    this.references.delete(resolved);
     try {
-      await fs.unlink(optimized.path);
+      // secure-wipe (zero + unlink) rather than a bare unlink
+      await (await import('../secureWipe')).secureWipeFile(optimized.path);
     } catch {
       // best-effort
     }
@@ -323,16 +345,17 @@ export class ImageOptimizer {
     }
     // The file is gone; drop it from the double-encode guard so a later
     // optimize() of that path re-encodes instead of handing back a dead path.
-    this.outputsByPath.delete(path.resolve(optimized.path));
+    this.outputsByPath.delete(resolved);
+  }
+
+  private retain(imagePath: string): void {
+    const key = path.resolve(imagePath);
+    if (!this.references.has(key)) return;
+    this.references.set(key, (this.references.get(key) ?? 1) + 1);
   }
 
   private async fileExists(p: string): Promise<boolean> {
-    try {
-      await fs.stat(p);
-      return true;
-    } catch {
-      return false;
-    }
+    return imageExists(p);
   }
 
   /**
@@ -341,10 +364,11 @@ export class ImageOptimizer {
   async cleanupAll(): Promise<void> {
     const tasks: Promise<void>[] = [];
     for (const [, p] of this.ownedFiles.entries()) {
-      tasks.push(fs.unlink(p).catch((): void => undefined));
+      tasks.push((await import('../secureWipe')).secureWipeFile(p).then((): void => undefined));
     }
     await Promise.all(tasks);
     this.ownedFiles.clear();
+    this.references.clear();
     this.cache.clear();
     this.outputsByPath.clear();
   }

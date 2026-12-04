@@ -1,10 +1,9 @@
-// The screenshot transcription cache, against a REAL sqlite database.
+// The screenshot transcription cache. The text of the user's screen is screen data, so it is
+// held in MEMORY ONLY (no SQLite table, nothing on disk) and bounded. The real DatabaseManager
+// migration chain is run once to prove the old `screenshot_descriptions` table (v31) is
+// dropped by v35, so a profile that already holds transcriptions loses them from disk.
 //
-// Every other test in this feature stubs the database away, so the v31
-// migration and the store's SQL had zero executed coverage. This suite runs the
-// real DatabaseManager migration chain against a temp userData and writes
-// through the real store — it runs under the electron runner because
-// better-sqlite3 is a native module built for Electron's ABI.
+// Runs under the electron runner: better-sqlite3 is built for Electron's ABI.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -17,8 +16,7 @@ import { fileURLToPath } from 'node:url';
 const require = createRequire(import.meta.url);
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 
-// Must be set before DatabaseManager is first required — it resolves its path
-// once, in the constructor.
+// Must be set before DatabaseManager is first required — it resolves its path once.
 process.env.NATIVELY_TEST_USERDATA ??= fs.mkdtempSync(path.join(os.tmpdir(), 'screenshot-store-'));
 
 const { DatabaseManager } = require(path.join(root, 'dist-electron/electron/db/DatabaseManager.js'));
@@ -26,29 +24,31 @@ const store = require(path.join(root, 'dist-electron/electron/services/screen/Sc
 
 const key = (n) => String(n).padStart(64, '0');
 
-test('the v31 migration actually applies, and the store can round-trip through it', () => {
+test('the migration chain applies and v35 leaves NO screenshot_descriptions table behind', () => {
   const dm = DatabaseManager.getInstance();
   assert.equal(dm.isAvailable(), true, dm.getInitError()?.message ?? 'database unavailable');
   const db = dm.getDb();
-
   assert.ok(
-    db.pragma('user_version', { simple: true }) >= 31,
-    'v31 did not apply — every earlier migration stops the chain on failure, so this also proves none of them broke',
+    db.pragma('user_version', { simple: true }) >= 35,
+    'v35 did not apply — every earlier migration stops the chain on failure, so this also proves none of them broke',
   );
-  assert.ok(
+  assert.equal(
     db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='screenshot_descriptions'").get(),
-    'the migration stamped its version without creating its table',
+    undefined,
+    'screen transcriptions must not be persisted',
   );
+});
 
+test('a transcription round-trips in memory, and re-describing a screen replaces it', () => {
+  store.clearScreenshotDescriptions();
   store.putScreenshotDescription(key(1), 'Errors on screen:\nerror LNK2019', 'gemini', 'g-3.7');
   const row = store.getScreenshotDescription(key(1));
   assert.match(row.description, /LNK2019/);
   assert.equal(row.provider, 'gemini');
 
-  // Re-describing the same screen replaces rather than duplicating.
   store.putScreenshotDescription(key(1), 'a better transcription', 'openai', 'gpt');
   assert.equal(store.getScreenshotDescription(key(1)).description, 'a better transcription');
-  assert.equal(db.prepare('SELECT COUNT(*) c FROM screenshot_descriptions WHERE image_sha256 = ?').get(key(1)).c, 1);
+  assert.equal(store.getScreenshotDescription(key(1)).provider, 'openai');
 });
 
 test('an empty description is never stored, so a failed transcription cannot mask a good one', () => {
@@ -57,37 +57,37 @@ test('an empty description is never stored, so a failed transcription cannot mas
   assert.equal(store.getScreenshotDescription(''), null);
 });
 
-test('the row cap is EXACT even when every write lands in the same millisecond', () => {
-  const db = DatabaseManager.getInstance().getDb();
-  db.prepare('DELETE FROM screenshot_descriptions').run();
-
-  // The realistic burst. `Date.now()` is millisecond resolution, so writes in a
-  // loop TIE — and a `created_at < cutoff` prune keeps every tied row. Measured
-  // before the fix: 601 writes against a cap of 500 left 514 rows, and in the
-  // limit (all rows one millisecond) nothing prunes at all and "bounded by
-  // construction" is simply false. The (created_at, rowid) cutoff makes the
-  // ordering total.
+test('the entry cap is exact and evicts least-recently-USED first', () => {
+  store.clearScreenshotDescriptions();
   const cap = store.MAX_SCREENSHOT_DESCRIPTIONS;
-  for (let i = 0; i < cap + 101; i++) store.putScreenshotDescription(key(i), `description ${i}`);
+  for (let i = 0; i < cap; i++) store.putScreenshotDescription(key(i), `description ${i}`);
+  assert.ok(store.getScreenshotDescription(key(0)), 'reading key 0 makes it the most recently used');
+  for (let i = cap; i < cap + 100; i++) store.putScreenshotDescription(key(i), `description ${i}`);
 
-  assert.equal(db.prepare('SELECT COUNT(*) c FROM screenshot_descriptions').get().c, cap);
-  // Newest kept, oldest evicted.
-  assert.ok(store.getScreenshotDescription(key(cap + 100)), 'the most recent write must survive its own prune');
-  assert.equal(store.getScreenshotDescription(key(0)), null, 'the oldest must be gone');
+  assert.ok(store.getScreenshotDescription(key(0)), 'a recently READ entry survives the burst');
+  assert.equal(store.getScreenshotDescription(key(1)), null, 'the least recently used entry was evicted');
+  assert.ok(store.getScreenshotDescription(key(cap + 99)), 'the newest write survives its own eviction pass');
 });
 
-test('the prune is an index search, not a table scan on every write', () => {
-  const db = DatabaseManager.getInstance().getDb();
-  // This runs after every screenshot turn on three paths now, so a full scan
-  // here is a per-turn cost. The previous `NOT IN (SELECT … LIMIT n)` form
-  // planned as "SCAN screenshot_descriptions" + "CREATE BLOOM FILTER".
-  const plan = db.prepare(
-    `EXPLAIN QUERY PLAN DELETE FROM screenshot_descriptions WHERE (created_at, rowid) < (
-       SELECT created_at, rowid FROM screenshot_descriptions
-       ORDER BY created_at DESC, rowid DESC LIMIT 1 OFFSET ?
-     )`,
-  ).all(1).map((r) => r.detail).join(' | ');
+test('the character budget bounds memory even for very long transcriptions', () => {
+  store.clearScreenshotDescriptions();
+  const big = 'x'.repeat(Math.floor(store.MAX_SCREENSHOT_DESCRIPTION_CHARS / 3));
+  for (let i = 0; i < 5; i++) store.putScreenshotDescription(key(100 + i), big);
+  assert.equal(store.getScreenshotDescription(key(100)), null, 'oldest dropped to stay inside the budget');
+  assert.ok(store.getScreenshotDescription(key(104)), 'newest kept');
+});
 
-  assert.match(plan, /SEARCH screenshot_descriptions USING COVERING INDEX/);
-  assert.doesNotMatch(plan, /BLOOM FILTER/);
+test('clearScreenshotDescriptions forgets everything; state is shared across bundle copies via globalThis', () => {
+  store.putScreenshotDescription(key(200), 'something');
+  const shared = globalThis[Symbol.for('natively.screenshotDescriptions.v1')];
+  assert.ok(shared && shared.rows.size >= 1);
+  store.clearScreenshotDescriptions();
+  assert.equal(shared.rows.size, 0);
+  assert.equal(shared.chars, 0);
+  assert.equal(store.getScreenshotDescription(key(200)), null);
+});
+
+test('static guard: the store imports no database and no filesystem writer', () => {
+  const src = fs.readFileSync(path.join(root, 'electron/services/screen/ScreenshotDescriptionStore.ts'), 'utf8');
+  assert.doesNotMatch(src, /DatabaseManager|better-sqlite3|\.prepare\(|writeFile|appendFile/);
 });

@@ -12,7 +12,7 @@ import { pdfPageSize } from './exportFiles';
 const LOAD_TIMEOUT_MS = 20_000;
 
 export async function renderHtmlToPdf(html: string): Promise<Buffer> {
-    const dir = await fs.promises.mkdtemp(path.join(app.getPath('temp'), 'natively-pdf-'));
+    const dir = await fs.promises.mkdtemp(path.join(app.getPath('temp'), 'app-pdf-'));
     const file = path.join(dir, 'notes.html');
     let win: BrowserWindow | null = null;
     try {
@@ -31,7 +31,7 @@ export async function renderHtmlToPdf(html: string): Promise<Buffer> {
                 webSecurity: true,
                 spellcheck: false,
                 // A throwaway session: nothing it loads is cached or kept.
-                partition: 'natively-pdf-export',
+                partition: 'app-pdf-export',
             },
         });
         const wc = win.webContents;

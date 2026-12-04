@@ -79,7 +79,7 @@ because that ordering was measured as load-bearing.
 **separate key** in an env var you set, for example `DECIDER_TEACHER_DEEPSEEK_KEY`, with its
 own budget.
 
-(Phase 0's judge gate did run on the Natively key, as the gate always does: 3 × 187 calls,
+(Phase 0's judge gate did run on the Vexl key, as the gate always does: 3 × 187 calls,
 about 1.4M tokens, about $0.50 by estimate.)
 
 **Recommendation:**

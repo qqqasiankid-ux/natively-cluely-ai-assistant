@@ -258,7 +258,7 @@ test('typing without focus is wired to the native stealth hook on BOTH desktop p
   assert.ok(focusInputBlock.length > 0, 'chat:focusInput handler not found');
   assert.match(
     focusInputBlock,
-    /if \(mgr\.isAvailable\(\)\) \{[\s\S]{0,300}mgr\.stop\(\)[\s\S]{0,60}mgr\.start\(\)/,
+    /if \(mgr\.isAvailable\(\)[\s\S]{0,300}if \(wasStealthActive\) mgr\.stop\(\);\s*else mgr\.start\(\)/,
     'BUG: chat:focusInput must drive the stealth tap whenever available (macOS AND Windows).',
   );
   // The overlay must never be focused UNCONDITIONALLY (that steals the meeting

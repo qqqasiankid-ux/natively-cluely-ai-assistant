@@ -38,6 +38,7 @@ import { WritingStyleService, migrateLegacyStyleFile, removeModeStyleFile, type 
 import { applyFollowUpEdit, currentDraft, followUpSample } from './followUpEdit';
 import { safeDiagramFileStem, saveDialogPlacement, uniqueDiagramFileName } from '../diagram/diagramExport';
 import { nativePromptsBlocked } from '../stealthPromptGate';
+import { SettingsManager } from '../SettingsManager';
 import { PRO_REQUIRED, checkAllowed, connectorsAllowed, requirePro } from './connectorAccess';
 
 type SafeHandle = (channel: string, listener: (event: any, ...args: any[]) => Promise<any> | any) => void;
@@ -187,7 +188,12 @@ function shareLinks(): ShareLinks {
     if (!shareLinksInstance) {
         shareLinksInstance = new ShareLinks(
             new ShareLinkStore(app.getPath('userData')),
-            () => ({ apiBase: nativelyApiBase(), installId: installIdForShare(), ...callerForShare() }),
+            () => ({
+                apiBase: nativelyApiBase(),
+                installId: installIdForShare(),
+                isUndetectable: SettingsManager.getInstance().get('isUndetectable') === true,
+                ...callerForShare(),
+            }),
         );
     }
     return shareLinksInstance;

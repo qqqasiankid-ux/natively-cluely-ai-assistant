@@ -44,7 +44,6 @@ const hindsight = {
   baseUrl,
   hasApiKey: hs === 'cloud' || hs === 'auth',
   autoStart: true,
-  serverCommand: '',
   llmProvider: 'gemini',
   // `checking` has to outlive the pane's 25s grace window to stay on screen, so it
   // simply never answers; `unreachable` answers false and is shown as checking until

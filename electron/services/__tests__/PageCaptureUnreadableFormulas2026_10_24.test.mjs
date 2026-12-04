@@ -587,8 +587,12 @@ describe('main.ts: the extension\'s images come first, a screenshot only without
 
 describe('formula images never push out the user\'s screenshots', () => {
   let ScreenshotHelper;
+  // Frames are held in memory only (services/screen/volatileImages.ts): "kept" means held, "deleted" means dropped.
+  let held;
   before(async () => {
     ({ ScreenshotHelper } = await import(dist('ScreenshotHelper.js')));
+    const vol = await import(dist('services/screen/volatileImages.js'));
+    held = (p) => vol.isVolatileImage(p);
   });
   const image = { data: PNG, ext: 'png' };
 
@@ -598,9 +602,9 @@ describe('formula images never push out the user\'s screenshots', () => {
     for (let i = 0; i < 5; i++) mine.push(await helper.addExternalImage(PNG, 'png'));
     const sheets = await helper.addFormulaImages([image, image, image]);
     assert.equal(sheets.length, 3);
-    assert.ok(sheets.every((p) => path.basename(p).startsWith('formulas-') && fs.existsSync(p)));
+    assert.ok(sheets.every((p) => path.basename(p).startsWith('formulas-') && held(p)));
     assert.deepEqual(helper.getScreenshotQueue(), mine);
-    assert.ok(mine.every((p) => fs.existsSync(p)));
+    assert.ok(mine.every((p) => held(p)));
     helper.clearQueues();
   });
 
@@ -620,15 +624,15 @@ describe('formula images never push out the user\'s screenshots', () => {
     assert.equal(helper.formulaRangeOf(d), undefined);
   });
 
-  test('the newest two captures are kept on disk, older ones deleted, and clearing removes them', async () => {
+  test('the newest two captures are kept in memory, older ones dropped, and clearing removes them', async () => {
     const helper = new ScreenshotHelper('queue');
     const first = await helper.addFormulaImages([image]);
     const second = await helper.addFormulaImages([image, image]);
     const third = await helper.addFormulaImages([image]);
-    assert.ok(!fs.existsSync(first[0]));
-    assert.ok([...second, ...third].every((p) => fs.existsSync(p)));
+    assert.ok(!held(first[0]));
+    assert.ok([...second, ...third].every((p) => held(p)));
     helper.clearQueues();
-    await waitFor(() => [...second, ...third].every((p) => !fs.existsSync(p)));
+    await waitFor(() => [...second, ...third].every((p) => !held(p)));
   });
 });
 
@@ -813,8 +817,7 @@ describe('the automatic capture\'s formula images', () => {
     const ipc = fs.readFileSync(path.resolve(repoRoot, 'electron/ipcHandlers.ts'), 'utf8');
     const h = ipc.slice(ipc.indexOf("'generate-what-to-say'"));
     const ask = h.indexOf('imagePaths = await appState.withFormulaScreenshot(options?.domContext, imagePaths);');
-    // The header's budget argument (#646) is not what this checks.
-    const header = h.indexOf('const header = appState.formulaTextFor(formatEnvelopeForPrompt(envelope');
+    const header = h.indexOf('const header = appState.formulaTextFor(formatEnvelopeForPrompt(envelope), imagePaths);');
     assert.ok(ask > 0 && header > ask);
   });
 });

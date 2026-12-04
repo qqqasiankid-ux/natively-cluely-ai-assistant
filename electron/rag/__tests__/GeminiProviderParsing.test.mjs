@@ -3,9 +3,8 @@
 // Mandate #7: response-parsing / validation hardening for GeminiEmbeddingProvider v2,
 // WITHOUT network. We monkeypatch global.fetch to return canned Response-like objects
 // and assert the provider:
-//   - validateVector throws on wrong shape / wrong length / non-array / null,
-//     and ACCEPTS a correct-length array (even with NaN — documents that NaN is NOT
-//     rejected, only shape/length are checked).
+//   - validateVector throws on wrong shape / wrong length / non-array / null
+//     and on non-finite numbers in a correct-length array.
 //   - embed/embedQuery throw on non-OK HTTP and never return a malformed vector.
 //   - embedBatch: happy path maps 1:1; falls back to SERIAL on network error,
 //     non-OK status, AND length mismatch — and the serial fallback still produces
@@ -117,17 +116,11 @@ describe('embed() — single document', () => {
     await assert.rejects(() => p.embed('x'), /expected 768-dim array, got undefined/);
   });
 
-  test('DOCUMENTED GAP: a correct-LENGTH array containing NaN is ACCEPTED (validateVector checks shape/length only, not finiteness)', async () => {
-    // The doc-comment for validateVector says "finite-number array" but the
-    // implementation only checks Array.isArray + length. A NaN/Infinity slips through.
-    // This is low-severity (Gemini won't return NaN), but it contradicts the comment;
-    // asserting current behavior so a future finiteness check is a deliberate change.
+  test('VALIDATION: correct-length arrays containing NaN/Infinity are rejected', async () => {
     const p = new GeminiEmbeddingProvider('K', 'gemini-embedding-2', DIMS);
     const withNaN = goodVec(); withNaN[0] = NaN; withNaN[1] = Infinity;
     stubFetch(() => fakeRes({ json: { embedding: { values: withNaN } } }));
-    const out = await p.embed('x');
-    assert.ok(Number.isNaN(out[0]), 'NaN passed through (documented gap vs "finite-number" doc)');
-    assert.equal(out[1], Infinity);
+    await assert.rejects(() => p.embed('x'), /non-finite number/);
   });
 });
 

@@ -14,23 +14,32 @@ import './llm/promptDebug';
 // import-time reader (CredentialsManager resolves its paths at module scope).
 // Must stay above every other import — see utils/pinUserData.ts.
 import './utils/pinUserData';
+// Opt-in runtime egress ledger (NATIVELY_EGRESS_AUDIT=1); must wrap fetch before any SDK client.
+import './utils/outboundAudit';
+// BYOK-only mode: answer managed-backend fetches locally when enabled (env or
+// the persisted setting). The guard is always installed and re-reads the mode,
+// so the Settings toggle works without a restart.
+import { installByokOnlyFetchGuard } from './utils/byokOnlyMode';
+installByokOnlyFetchGuard();
 
 import { buildEmbeddingConfig } from './rag/embeddingConfigIdentity';
-import { app, BrowserWindow, Tray, Menu, nativeImage, ipcMain, shell, systemPreferences, screen, desktopCapturer, clipboard } from "electron"
+import { app, BrowserWindow, Tray, Menu, nativeImage, ipcMain, shell, systemPreferences, screen, desktopCapturer, clipboard, globalShortcut } from "electron"
 import * as crypto from "crypto"
 import path from "path"
 import fs from "fs"
 import os from "os"
+import { imageExists, wipeAllVolatileImages } from "./services/screen/volatileImages"
 import { windowsMicBlocker, windowsMicPage } from '../src/lib/micPermissionPolicy.mjs'
 import { SystemAudioHealthClassifier, peakToPeakInt16LE } from "./audio/systemAudioHealthClassifier.mjs"
 import { classifySttError } from "./audio/sttErrorClassifier.mjs"
 import { SttReconnectNotice } from "./audio/sttReconnectNotice.mjs"
 import { CaptureRecoveryLatch } from "./audio/captureRecoveryLatch.mjs"
 import { OutputRouteMismatchDetector } from "./audio/outputRouteMismatch.mjs"
+import { RestorableAnswerCache, type RestorableAnswerKind } from "./services/restorableAnswers"
 import { FatalMainProcessCoordinator } from "./utils/fatalMainProcess"
 import { installResilientDnsLookup } from "./utils/resilientDnsLookup"
 import { trustSystemCertificates } from "./utils/systemCertificates"
-import { resolveDebugLogPath } from "./utils/debugLogPath.mjs"
+import { DEBUG_LOG_FILENAME, resolveDebugLogPath } from "./utils/debugLogPath.mjs"
 import { startupLogAction, startupLogMarker, type StartupLogLock } from "./utils/startupLogPolicy"
 import { MeetingLifecycleQueue, type MeetingLifecycleState } from "./audio/meetingLifecycleQueue"
 import { describeMicRate } from "./audio/micRateDiagnostics"
@@ -61,6 +70,8 @@ installResilientDnsLookup();
 // transcription socket and LLM call failed until the user turned their
 // antivirus off. See electron/utils/systemCertificates.ts.
 trustSystemCertificates();
+
+app.userAgentFallback = app.userAgentFallback.replace(/\s*Electron\/[\d.]+/, '');
 
 if (!app.isPackaged) {
   require('dotenv').config();
@@ -146,7 +157,7 @@ try {
  * Whether THIS build carries a real Developer ID signature.
  *
  * The signed release path (`electron-builder.signed.cjs`) bakes
- * `nativelySigned: true` into the packaged app's package.json via
+ * `appSigned: true` into the packaged app's package.json via
  * `extraMetadata`. The default/dev build leaves it absent. We read the flag
  * once from the bundled package.json (inside the asar) and cache it.
  *
@@ -158,7 +169,7 @@ function isSignedBuild(): boolean {
   try {
     const pkgPath = path.join(app.getAppPath(), 'package.json')
     const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'))
-    _cachedSignedBuild = pkg?.nativelySigned === true
+    _cachedSignedBuild = pkg?.appSigned === true
   } catch {
     _cachedSignedBuild = false
   }
@@ -180,6 +191,21 @@ function canAutoInstall(): boolean {
   if (process.platform === 'darwin') return isSignedBuild()
   return true
 }
+
+// Product brand for native surfaces (dialogs, error boxes). The on-disk
+// identity stays the stealth alias (scripts/disguise-name.cjs); this is what the
+// user reads. KEEP IN SYNC with scripts/brand-name.cjs.
+const BRAND_DISPLAY_NAME = 'Vexl';
+
+function brandOrNeutral(branded: string): string {
+  const brandedText = branded.replace(/\bNatively\b/g, BRAND_DISPLAY_NAME);
+  try {
+    const sm = require('./services/SettingsManager').SettingsManager.getInstance();
+    return sm.get('isUndetectable') ? brandedText.replace(/\bVexl\b/g, 'This app') : brandedText;
+  } catch { return brandedText; }
+}
+
+let appState: AppState;
 
 // Handle stdout/stderr errors at the process level to prevent EIO crashes
 // This is critical for Electron apps that may have their terminal detached
@@ -233,7 +259,7 @@ process.on('uncaughtException', (err) => {
       } else {
         dialog.showErrorBox(
           packaged
-            ? 'Natively was built for a different chip — please reinstall'
+            ? brandOrNeutral('Natively was built for a different chip — please reinstall')
             : 'Native modules are wrong architecture — run this command to fix:',
           detail,
         );
@@ -382,8 +408,8 @@ const getLogFile = (): string | null => {
     // Still write somewhere stable so a pre-ready crash leaves a reason behind.
     const home = os.homedir?.();
     _logFile = home
-      ? path.join(home, 'Documents', 'natively_debug.log')
-      : path.join(os.tmpdir(), 'natively_debug.log');
+      ? path.join(home, 'Documents', 'app_debug.log')
+      : path.join(os.tmpdir(), 'app_debug.log');
     return _logFile;
   }
 };
@@ -578,6 +604,17 @@ function emergencyCloseDatabase(reason: string): void {
 // — fatal signals routinely arrive in pairs (e.g. the mic and system STT
 // sockets failing in the same tick) and only the first may act.
 let _fatalMainProcess: FatalMainProcessCoordinator | null = null;
+/**
+ * app.exit() skips will-quit, which is where the app-managed Hindsight server (a Python +
+ * Postgres process tree) is normally stopped: a fatal exit would orphan it on macOS and
+ * Windows. Captured frames live only in memory (screen/volatileImages.ts): zero them too.
+ * Best-effort; nothing here may block or throw out of the exit path.
+ */
+function releaseResourcesBeforeFatalExit(): void {
+  try { require('./services/HindsightManager').HindsightManager.getInstance().stopSync(); } catch { /* best-effort */ }
+  try { wipeAllVolatileImages(); } catch { /* best-effort */ }
+}
+
 function terminateAfterFatalError(reason: string, exitCode: number, error?: unknown): void {
   // 2026-11-14: every fatal exit tells the next launch it was one (app_run_ended
   // 'crash'). The give-ups (renderer crash loop, rejection loop, a failed
@@ -591,6 +628,7 @@ function terminateAfterFatalError(reason: string, exitCode: number, error?: unkn
     _fatalMainProcess = new FatalMainProcessCoordinator({
       closeDatabase: (why) => emergencyCloseDatabase(why),
       exit: (code) => {
+        releaseResourcesBeforeFatalExit();
         // Lazy-require: `app` may not exist pre-whenReady or under
         // ELECTRON_RUN_AS_NODE in a test harness.
         try {
@@ -618,9 +656,10 @@ function writeProcessReport(label: string): string | null {
   try {
     const report = (process as any).report;
     if (!report?.writeReport) return null;
-    const dir = path.dirname(getLogFile() || path.join(os.tmpdir(), 'natively_debug.log'));
+    const dir = path.dirname(getLogFile() || path.join(os.tmpdir(), DEBUG_LOG_FILENAME));
     try { fs.mkdirSync(dir, { recursive: true }); } catch { /* best-effort */ }
-    const file = path.join(dir, `natively-${label}-${Date.now()}.report.json`);
+    const prefix = (typeof appState !== 'undefined' && appState?.getUndetectable?.()) ? 'app' : 'natively';
+    const file = path.join(dir, `${prefix}-${label}-${Date.now()}.report.json`);
     report.writeReport(file);
     // REDACT environmentVariables from the report on disk. Node's process
     // report includes the FULL process.env — that includes any API keys the
@@ -633,7 +672,7 @@ function writeProcessReport(label: string): string | null {
       const parsed = JSON.parse(raw);
       if (parsed && typeof parsed === 'object' && 'environmentVariables' in parsed) {
         delete parsed.environmentVariables;
-        parsed.environmentVariables = '[REDACTED: see natively_debug.log for env-free diagnostic context]';
+        parsed.environmentVariables = '[REDACTED: see app_debug.log for env-free diagnostic context]';
         fs.writeFileSync(file, JSON.stringify(parsed, null, 2));
       }
     } catch (e: any) {
@@ -759,7 +798,7 @@ function resetStartupLog(): void {
       try {
         const dir = path.dirname(logFile);
         for (const name of fs.readdirSync(dir)) {
-          if (/^natively-.*\.report\.json$/.test(name)) {
+          if (/^(?:natively|app)-.*\.report\.json$/.test(name)) {
             try { fs.unlinkSync(path.join(dir, name)); } catch { /* best-effort */ }
           }
         }
@@ -900,9 +939,6 @@ let latestSystemAudioPermissionWarning: string | null = null;
 // Undetectable mode for the windows setContentProtection cannot reach (file
 // pickers, message boxes, tooltips, popups). Built in initializeApp.
 let foreignWindowCaptureGuard: ForeignWindowCaptureGuard | null = null;
-// Undetectable mode while the screen is mirrored to a projector (#630): a
-// mirror is not a capture, so the windows are hidden. Built in initializeApp.
-let presentationMirrorGuard: PresentationMirrorGuard | null = null;
 
 function rememberSystemAudioPermissionWarning(message: string): void {
   latestSystemAudioPermissionWarning = message;
@@ -1135,23 +1171,23 @@ function formatPermissionMessage(reason: PermissionReason, extra?: { device?: st
         // console instead (logDevScreenTccBypassHint, below). Bodies here are
         // budgeted at ~2 lines at 11px and must never restate their own title
         // (see permissionTitleKey).
-        return 'Dev builds need their own grant. Enable Natively under Privacy & Security → Screen Recording, then restart.';
+        return brandOrNeutral('Dev builds need their own grant. Enable Natively under Privacy & Security → Screen Recording, then restart.');
       }
-      return "Interviewer audio won't be captured. Enable Natively under Privacy & Security → Screen Recording, then restart.";
+      return brandOrNeutral("Interviewer audio won't be captured. Enable Natively under Privacy & Security → Screen Recording, then restart.");
     case 'mac-screen-recording-restricted':
       if (!isMac) return formatPermissionMessage('system-audio-stuck');
-      return 'Device policy blocks screen capture. Ask your administrator to allow Natively.';
+      return brandOrNeutral('Device policy blocks screen capture. Ask your administrator to allow Natively.');
     case 'mac-screen-recording-revoked-rebuild':
       // Defense-in-depth: even though all call sites must be darwin-gated
       // (the `mac-` prefix marks this constraint), if a future contributor
       // calls this from a cross-platform path we degrade gracefully rather
       // than leak macOS UI strings to Windows users.
       if (!isMac) return formatPermissionMessage('system-audio-stuck');
-      return 'System audio is arriving silent. Toggle Natively off and on under Privacy & Security → Screen Recording, then restart.';
+      return brandOrNeutral('System audio is arriving silent. Toggle Natively off and on under Privacy & Security → Screen Recording, then restart.');
     case 'mac-system-audio-recording-denied':
       // Defense-in-depth: see comment on `mac-screen-recording-revoked-rebuild`.
       if (!isMac) return formatPermissionMessage('system-audio-stuck');
-      return "Interviewer audio won't be captured. Enable Natively under Privacy & Security → Screen & System Audio Recording, then restart.";
+      return brandOrNeutral("Interviewer audio won't be captured. Enable Natively under Privacy & Security → Screen & System Audio Recording, then restart.");
     // Windows has no per-app toggle for desktop (Win32) apps — "enable Natively"
     // sent users hunting for an entry that never exists. The gate is the
     // desktop-apps switch; its wording and page path differ between Windows 10
@@ -1160,8 +1196,8 @@ function formatPermissionMessage(reason: PermissionReason, extra?: { device?: st
     case 'mic-zero-fill': {
       if (isMac) {
         return reason === 'mic-denied'
-          ? 'Enable Natively under Privacy & Security → Microphone, then restart.'
-          : "Check the device isn't muted, and that Natively is enabled under Privacy & Security → Microphone.";
+          ? brandOrNeutral('Enable Natively under Privacy & Security → Microphone, then restart.')
+          : brandOrNeutral("Check the device isn't muted, and that Natively is enabled under Privacy & Security → Microphone.");
       }
       // os.release() is "10.0.<build>" on both releases; Windows 11 is build
       // 22000+. windowsMicPage takes the renderer's platformVersion scale
@@ -1189,7 +1225,7 @@ function formatPermissionMessage(reason: PermissionReason, extra?: { device?: st
     case 'output-route-mismatch':
       // Windows-only emitter (per-endpoint output peaks); the wording is
       // platform-neutral regardless.
-      return `Audio is playing on ${extra?.device ?? 'another device'}, but Natively is listening to ${extra?.captured ?? 'a different one'}. Choose ${extra?.device ?? 'that device'} as the output in Settings → Audio.`;
+      return brandOrNeutral(`Audio is playing on ${extra?.device ?? 'another device'}, but Natively is listening to ${extra?.captured ?? 'a different one'}. Choose ${extra?.device ?? 'that device'} as the output in Settings → Audio.`);
   }
 }
 
@@ -1340,7 +1376,7 @@ import { NotesWindowHelper } from "./NotesWindowHelper"
 import { LiveNotesSession } from "./services/meeting/liveNotesSession"
 import { CropperWindowHelper } from "./CropperWindowHelper"
 import { ScreenshotHelper } from "./ScreenshotHelper"
-import { KeybindManager } from "./services/KeybindManager"
+import { DEFAULT_KEYBINDS, KeybindManager } from "./services/KeybindManager"
 import { ProcessingHelper } from "./ProcessingHelper"
 
 import { IntelligenceManager } from "./IntelligenceManager"
@@ -1472,7 +1508,6 @@ import { SettingsManager } from "./services/SettingsManager"
 import { parseScreenshotDisplayPreference, resolveScreenshotDisplay } from "./screenshotDisplay"
 import { buildTelemetrySinks } from "./services/telemetry/telemetrySinks"
 import { PhoneMirrorService, shouldStartPhoneMirrorOnBoot } from "./services/PhoneMirrorService"
-import { createPhoneVisibilityController } from "./services/phoneVisibility"
 import { PHONE_IMAGE_PREFIX } from "./utils/phoneImage"
 import {
   imageExtFromBytes,
@@ -1510,8 +1545,6 @@ import { ProviderStatusRegistry } from './services/ProviderStatusRegistry'
 import { decideToggle, decideDockTransition } from './services/toggleStateReducer'
 import { nativePromptsBlocked } from './services/stealthPromptGate'
 import { createForeignWindowCaptureGuard, wrapAsyncDialogs, type ForeignWindowCaptureGuard } from './services/foreignWindowCaptureGuard'
-import { createPresentationMirrorGuard, type PresentationMirrorGuard } from './services/presentationMirrorGuard'
-import { createMirrorShowGate, type GateableWindow } from './services/mirrorShowGate'
 import { NativeOomTrace } from './utils/NativeOomTrace'
 import { setStealthHookAvailabilityProvider, setNoActivateClickDelivery } from './utils/windowsFocusPolicy'
 import { hasLiveRenderer } from './utils/rendererLiveness'
@@ -1519,6 +1552,7 @@ import { DEFAULT_MEETING_SURFACE, planMeetingStart, planMeetingResume, planNotes
 import { resumeMetadata, resumedChatFrom, type ResumeBase } from './services/meeting/meetingResume'
 import { isDefaultMeetingTitle } from './MeetingPersistence'
 import {
+  setVisibleOnAllWorkspacesKeepingDock,
   shouldPromoteToRegularAtStartup,
   planDisguiseTitleWrites,
   DOCK_ENFORCE_INTERVAL_MS,
@@ -1532,7 +1566,7 @@ import { createStealthProtectionLoop } from './utils/stealthProtection'
 import { resolveTrayIcon } from './utils/trayIcon'
 import { appUserModelIdForDisguise, setOpenAtLogin } from './utils/windowsTaskbarPolicy'
 import { decideOpenAtLoginDefault } from './utils/openAtLoginDefault'
-import { shouldOpenExternally, isSameDocumentNavigation } from './utils/windowOpenPolicy'
+import { allowsInAppNavigation, shouldOpenExternally } from './utils/windowOpenPolicy'
 import { ensureNativeModuleAbi } from './utils/nativeModuleGuard'
 import { getPackMeetingClock } from './services/packs/packClockWiring'
 import { applyGuideEvent, guideScreenshotTaken } from './services/firstRunGuideStore'
@@ -1556,24 +1590,6 @@ function normalizeDisguiseMode(value: unknown): DisguiseMode {
     : 'none'
 }
 
-// The real dependencies for buildTelemetrySinks(): the app version and the
-// SettingsManager accessors for the persisted telemetry install id. Shared by
-// the startup config site and the runtime setUndetectable() toggle so both
-// rebuild the sink list identically. The settings store is typed with
-// `keyof AppSettings`; the install id is read/written through a string-keyed
-// view (same cast the original inline code used).
-function telemetrySinkDeps() {
-  const sm = SettingsManager.getInstance() as unknown as {
-    get: (key: string) => unknown;
-    set: (key: string, value: unknown) => void;
-  };
-  return {
-    getVersion: () => app.getVersion(),
-    getSetting: (key: string) => sm.get(key),
-    setSetting: (key: string, value: unknown) => sm.set(key, value),
-  };
-}
-
 /** Which capture channels actually started (F-105 per-channel isolation).
  *  Named rather than inline so tooling that extracts method bodies by
  *  brace-matching the signature is not confused by an inline object type. */
@@ -1583,6 +1599,9 @@ interface CaptureChannelStartResult {
 }
 
 export class AppState {
+  // Answers shown this meeting, kept in the MAIN process so a crashed
+  // renderer can be reloaded and rehydrated (gate 4). Meeting-scoped.
+  private readonly restorableAnswers = new RestorableAnswerCache();
   private static instance: AppState | null = null
 
   private windowHelper: WindowHelper
@@ -1634,6 +1653,8 @@ export class AppState {
   // View management
   private view: "queue" | "solutions" = "queue"
   private isUndetectable: boolean = false
+  private _panicActive = false;
+  private _proxyHealthInterval?: ReturnType<typeof setInterval>;
 
   private problemInfo: {
     problem_statement: string
@@ -1718,8 +1739,6 @@ export class AppState {
   // a real screenshot. Cleared the moment that renderer reloads or goes away,
   // so a crashed tour can never leave the real shortcuts disabled.
   private shortcutTourContents: Electron.WebContents | null = null;
-  // Phone mirror Show / Hide (#667): see setVisibilityFromPhone.
-  private phoneVisibility: ReturnType<typeof createPhoneVisibilityController> | null = null;
   private detachShortcutTour: (() => void) | null = null;
 
   public setShortcutTour(active: boolean, contents: Electron.WebContents): void {
@@ -1911,13 +1930,6 @@ export class AppState {
     // after dev:agent's userData override (module load, above whenReady).
     configureVisionCapabilityStore(path.join(app.getPath('userData'), 'vision-capabilities.json'))
     this.processingHelper = new ProcessingHelper(this)
-    // One of the user's own AI keys was refused for good (invalid, out of
-    // credit): the overlay says which and points at AI Providers
-    // (overlay/ownKeyRefusedCopy.mjs). Before, it was skipped in silence.
-    try {
-      const llm = this.processingHelper.getLLMHelper?.();
-      if (llm) llm.onOwnKeyRefused = (info) => this._broadcastToAllWindows('own-key-refused', info);
-    } catch { /* a notice never blocks startup */ }
 
     this.windowHelper.setContentProtection(this.isUndetectable);
     this.settingsWindowHelper.setContentProtection(this.isUndetectable);
@@ -1930,17 +1942,6 @@ export class AppState {
       // The notepad's demand (FunnelTelemetry.notepadUsed): it came up.
       if (visible) { try { require('./services/FunnelTelemetry').funnelTelemetry.notepadUsed('opened'); } catch { /* analytics only */ } }
     });
-    // The phone mirror's Show / Hide button (#667): it reads whether Natively
-    // is on screen as the user sees it (a collapsing overlay is not), held
-    // 300 ms so a screenshot's brief hide does not reach the phone, and its
-    // taps run the Toggle Visibility path.
-    this.phoneVisibility = createPhoneVisibilityController({
-      source: this.windowHelper,
-      toggle: () => this.revealAfterMirrorHide(() => this.toggleMainWindow(true)),
-      publish: (visible, force, replyTo) => PhoneMirrorService.getInstance().setDesktopVisible(visible, force, replyTo),
-    });
-    this.windowHelper.onVisibilityChange(() => this.phoneVisibility?.windowChanged());
-    this.phoneVisibility.start();
     // Closing the notepad never leaves the screen empty (utils/meetingSurface.ts):
     // after a Stop it brings up the launcher Stop held back (endMeeting); during
     // a notepad meeting it goes home, as the overlay's logo does, and the
@@ -2116,7 +2117,26 @@ export class AppState {
     });
 
     // Initialize KeybindManager
+    // shortcut: the always-on launcher exception is patched here because KeybindManager.ts is outside this change's file scope; move the entry and exception into KeybindManager when it is next edited.
+    if (!DEFAULT_KEYBINDS.some((kb) => kb.id === 'general:panic-hide')) {
+      DEFAULT_KEYBINDS.push({
+        id: 'general:panic-hide',
+        label: 'Panic Hide',
+        accelerator: 'CommandOrControl+Shift+F12',
+        isGlobal: true,
+        defaultAccelerator: 'CommandOrControl+Shift+F12',
+      });
+    }
     const keybindManager = KeybindManager.getInstance();
+    const keybindState = keybindManager as unknown as {
+      shouldRegister: (actionId: string) => boolean;
+      __panicHideShouldRegister?: boolean;
+    };
+    if (!keybindState.__panicHideShouldRegister) {
+      const shouldRegister = keybindState.shouldRegister.bind(keybindManager);
+      keybindState.shouldRegister = (actionId: string) => actionId === 'general:panic-hide' || shouldRegister(actionId);
+      keybindState.__panicHideShouldRegister = true;
+    }
     keybindManager.setWindowHelper(this.windowHelper);
     keybindManager.setupIpcHandlers();
     keybindManager.onUpdate(() => {
@@ -2161,12 +2181,12 @@ export class AppState {
         if (senderIs(this.notesWindowHelper?.getWindow?.(), event)) return 'notes';
         return null;
       };
-      registerStealthHandler('stealth-tap:available', () => stealth.isAvailable());
+      registerStealthHandler('stealth-tap:available', () => stealth.isAvailable() && !this.getExamMode());
       registerStealthHandler('stealth-tap:open-settings', () => { stealth.openSettings(); });
       registerStealthHandler('stealth-tap:stop', () => { stealth.stop(); });
       registerStealthHandler('stealth-tap:start', (event: any) => {
         const target = typingTargetOf(event);
-        return target ? stealth.start(target) : false;
+        return target && !this.getExamMode() ? stealth.start(target) : false;
       });
       // Paste / copy / cut while typing through the hook (the hooks deliver
       // Ctrl/Cmd+V/C/X to the window being typed in). That window is never
@@ -2182,7 +2202,7 @@ export class AppState {
         typingSessionOf(event) ? clipboard.readText() : '',
       );
       registerStealthHandler('stealth-edit:write-clipboard', (event: any, text: unknown) => {
-        if (typingSessionOf(event) && typeof text === 'string') clipboard.writeText(text);
+        if (typingSessionOf(event) && typeof text === 'string' && !appState?.getExamMode?.()) clipboard.writeText(text);
       });
       if (process.platform === 'darwin') {
         // IME users (Pinyin, Hangul, Kanji, …) cannot compose under the tap
@@ -2191,7 +2211,7 @@ export class AppState {
         // is in play. See electron/services/ImeDetector.ts for the rationale.
         registerStealthHandler('stealth-tap:should-auto-engage', () => {
           const { shouldAutoEngageStealthTap } = require('./services/ImeDetector');
-          return shouldAutoEngageStealthTap();
+          return !this.getExamMode() && shouldAutoEngageStealthTap();
         });
         // Force a fresh IME probe and return the refined value. Renderer calls
         // this on window focus so users who add a Pinyin/Hangul source mid-
@@ -2200,7 +2220,7 @@ export class AppState {
         registerStealthHandler('stealth-tap:refresh-ime', () => {
           const { refreshImeDetection, shouldAutoEngageStealthTap } = require('./services/ImeDetector');
           refreshImeDetection();
-          return shouldAutoEngageStealthTap();
+          return !this.getExamMode() && shouldAutoEngageStealthTap();
         });
       } else {
         // Windows: same decision as macOS, different probe. The WH_KEYBOARD_LL
@@ -2214,8 +2234,8 @@ export class AppState {
         // Both handlers re-read on every call, so switching layouts mid-session
         // is reflected for the renderer's gating. (The window's no-activate
         // policy is fixed at creation — see StealthKeyboardManager.isAvailable.)
-        registerStealthHandler('stealth-tap:should-auto-engage', () => stealth.isAvailable());
-        registerStealthHandler('stealth-tap:refresh-ime', () => stealth.isAvailable());
+        registerStealthHandler('stealth-tap:should-auto-engage', () => stealth.isAvailable() && !this.getExamMode());
+        registerStealthHandler('stealth-tap:refresh-ime', () => stealth.isAvailable() && !this.getExamMode());
       }
     } else {
       registerStealthHandler('stealth-tap:available', () => false);
@@ -2244,8 +2264,11 @@ export class AppState {
           // Dictation (services/dictation): the mic to the clipboard. It never
           // presses keys or moves focus; the user pastes.
           require('./services/dictation/wireDictation').pressDictation();
+        } else if (actionId === 'general:panic-hide') {
+          if (!this.getExamMode()) return;
+          this.panicHide();
         } else if (actionId === 'general:toggle-visibility') {
-          this.revealAfterMirrorHide(() => this.toggleMainWindow(true));
+          this.toggleMainWindow(true);
         } else if (actionId === 'general:toggle-mouse-passthrough') {
           // Adapted from public PR #113 — verify premium interaction
           this.toggleOverlayMousePassthrough();
@@ -2395,7 +2418,7 @@ export class AppState {
           this.showMainWindow(true);
           const overlay = this.windowHelper.getOverlayWindow();
           this.sendToWindow(overlay, 'ensure-expanded');
-          if (mgr.isAvailable()) {
+          if (mgr.isAvailable() && !this.getExamMode()) {
             // start() itself refuses on win32 if the overlay isn't visible, so
             // pressing this in launcher mode is a safe no-op there.
             if (wasStealthActive) mgr.stop();
@@ -2544,6 +2567,9 @@ export class AppState {
 
     // Intent-classifier warmup is scheduled after the launcher is visible so
     // transformers/ONNX initialization cannot contend with the first paint.
+
+    // Setup Ollama IPC
+    this.setupOllamaIpcHandlers()
 
     // --- NEW SYSTEM AUDIO PIPELINE (SOX + NODE GOOGLE STT) ---
     // LAZY INIT: Do not setup pipeline here to prevent launch volume surge.
@@ -2852,6 +2878,25 @@ export class AppState {
 
   public getIsMeetingActive(): boolean {
     return this.isMeetingActive;
+  }
+
+  /** Record a finalized answer for renderer-crash recovery (main-process memory). */
+  public recordRestorableAnswer(kind: RestorableAnswerKind, answer: unknown, question: unknown): void {
+    try {
+      this.restorableAnswers.record(kind, answer, question);
+    } catch (err) {
+      console.warn('[Main] could not record restorable answer (non-fatal):', err);
+    }
+  }
+
+  /** Answers to rehydrate after a renderer crash; empty outside a running meeting. */
+  public getRestorableAnswers(): import('./services/restorableAnswers').RestorableAnswer[] {
+    if (!this.isMeetingActive) return [];
+    return this.restorableAnswers.snapshot();
+  }
+
+  public clearRestorableAnswers(): void {
+    this.restorableAnswers.clear();
   }
 
   /** A meeting start is queued or under way (MeetingLifecycleQueue.hasPendingStart). */
@@ -3384,15 +3429,6 @@ export class AppState {
     } catch (error) {
       console.error('[AppState] Failed to initialize KnowledgeOrchestrator:', error);
     }
-
-    // The user's GitHub repositories (#781): resume any brief build cut off by
-    // the last quit. Independent of the orchestrator; it only reads the résumé's
-    // GitHub login through it when one exists.
-    try {
-      require('./services/repoBrief').initRepoBriefs(() => this.knowledgeOrchestrator?.getProfileData?.() ?? null);
-    } catch (error) {
-      console.error('[AppState] Failed to initialize repository briefs:', error);
-    }
   }
 
   private setupAutoUpdater(): void {
@@ -3489,6 +3525,7 @@ export class AppState {
 
       // Fetch structured release notes
       const releaseManager = ReleaseNotesManager.getInstance();
+      releaseManager.isUndetectable = this.isUndetectable;
       const notes = await releaseManager.fetchReleaseNotes(info.version);
 
       // Notify renderer that an update is available with parsed notes if available
@@ -3543,10 +3580,9 @@ export class AppState {
     setTimeout(() => {
       if (process.env.NODE_ENV === "development") {
         console.log("[AutoUpdater] Development mode: Skipping auto check (use manual button)");
-      } else if (this.isUndetectable) {
-        // Stealth: no automatic egress (GitHub releases check). The manual
-        // "check for updates" button stays user-initiated and untouched.
-        console.log("[AutoUpdater] Undetectable mode: Skipping auto check (manual button still works)");
+      } else if (this.isUndetectable || this.getExamMode()) {
+        // No update-feed request while undetectable. checkForUpdates() is gated the same way.
+        console.log("[AutoUpdater] Undetectable mode: Skipping auto check");
       } else {
         autoUpdater.checkForUpdatesAndNotify().catch(err => {
           console.error("[AutoUpdater] Failed to check for updates:", err);
@@ -3559,6 +3595,7 @@ export class AppState {
     try {
       console.log('[AutoUpdater] Checking for updates manually via GitHub API...');
       const releaseManager = ReleaseNotesManager.getInstance();
+      releaseManager.isUndetectable = this.isUndetectable;
       // Fetch latest release
       const notes = await releaseManager.fetchReleaseNotes('latest');
 
@@ -3780,6 +3817,14 @@ export class AppState {
   }
 
   public async checkForUpdates(): Promise<void> {
+    // Settings "Check for updates" and the dev GitHub-API path both land here.
+    // Skip them while undetectable so neither reaches the update feed. Broadcast
+    // an error so the button leaves "Checking" instead of spinning.
+    if (this.isUndetectable || this.getExamMode()) {
+      console.log('[AutoUpdater] Undetectable/exam mode: skipping update check (no update-feed request)');
+      this.broadcast('update-error', 'Update check skipped while undetectable');
+      return;
+    }
     console.log('[AutoUpdater] Manual check for updates requested')
     try {
       // Use app.isPackaged, not NODE_ENV, matching every other updater gate in
@@ -4255,9 +4300,9 @@ export class AppState {
         try {
           const cm = require('./services/CredentialsManager').CredentialsManager.getInstance();
           const key = cm.getNativelyApiKey();
-          if (key) return { 'x-natively-key': key };
+          if (key) return { [this.isUndetectable ? 'x-app-key' : 'x-natively-key']: key };
           const trial = cm.getTrialToken?.();
-          if (trial) return { 'x-trial-token': trial };
+          if (trial) return { [this.isUndetectable ? 'x-auth-token' : 'x-trial-token']: trial };
         } catch { /* fall through to the install token */ }
         const id = (() => { try { return require('./services/InstallPingManager').getOrCreateInstallId(); } catch { return undefined; } })();
         if (!id) return {};
@@ -4300,25 +4345,11 @@ export class AppState {
     },
   });
 
-  /**
-   * A manual What-to-Answer started (hotkey / button). It answers the interviewer
-   * speech heard so far, so Auto Answer must not answer that speech again.
-   */
-  public onManualWhatToAnswer(): number {
+  /** A manual What-to-Answer started (hotkey / button / accepted offer): the offer card is committed. */
+  public onManualWhatToAnswer(): void {
     // What streams next is the manual answer, not the automatic one.
     this.autoAnswerUsage.stopAwaitingAnswer();
-    return this.simpleAutoAnswer.onManualAnswerStarted({ answersHeardSpeech: true }) || 0;
-  }
-
-  /**
-   * How that press ended (classifyAnswerPress). 'failed' and 'message' recorded
-   * no answer and were not stopped by the user (a failed request, a provider
-   * error shown as text): Auto Answer gets the speech back. 'empty' is a press
-   * the user stopped or another press overtook; 'answered' answered it.
-   */
-  public onManualWhatToAnswerEnded(press: number, kind: 'answered' | 'message' | 'empty' | 'failed'): void {
-    if (!press) return;
-    this.simpleAutoAnswer.onManualPressOutcome(press, !(kind === 'failed' || kind === 'message'));
+    this.simpleAutoAnswer.onManualAnswerStarted();
   }
 
   /** Per-mode ternary thresholds (V3 Amendment 4), resolved from the mode policy registry. */
@@ -4376,7 +4407,19 @@ export class AppState {
 
   private createSTTProvider(speaker: 'interviewer' | 'user'): STTProvider | null {
     const { CredentialsManager } = require('./services/CredentialsManager');
-    const sttProvider = CredentialsManager.getInstance().getSttProvider();
+    const configuredStt = CredentialsManager.getInstance().getSttProvider();
+    // Exam mode: on-device Whisper when a model is downloaded and ONNX can load.
+    // Cloud providers stay when undetectable is off, or when Whisper is not ready.
+    const { resolveUndetectableSttProvider, probeLocalWhisperReady } = require('./audio/undetectableSttPreference.mjs');
+    const cloudChoice = configuredStt !== 'local-whisper' && configuredStt !== 'apple-speech' && configuredStt !== 'none';
+    const sttProvider = resolveUndetectableSttProvider({
+      isUndetectable: this.isUndetectable,
+      configuredProvider: configuredStt,
+      localWhisperReady: this.isUndetectable && cloudChoice ? probeLocalWhisperReady() : false,
+    });
+    if (sttProvider !== configuredStt) {
+      console.log(`[Main] Undetectable mode: local Whisper is ready, using it instead of ${configuredStt}`);
+    }
     const sttLanguage = CredentialsManager.getInstance().getSttLanguage();
 
     // 'none' means the user has explicitly disabled STT (no provider selected).
@@ -5656,7 +5699,7 @@ export class AppState {
           this.systemAudioCapture = null;
           this.sendAudioCaptureFailed({
             channel: 'system',
-            message: 'System audio capture could not start. Restart Natively.',
+            message: brandOrNeutral('System audio capture could not start. Restart Natively.'),
             attempt: 0,
             maxAttempts: 0,
             terminal: true,
@@ -5679,7 +5722,7 @@ export class AppState {
           this.microphoneCapture = null;
           this.sendAudioCaptureFailed({
             channel: 'mic',
-            message: 'The microphone could not be opened. Check it is connected and free, then restart Natively.',
+            message: brandOrNeutral('The microphone could not be opened. Check it is connected and free, then restart Natively.'),
             attempt: 0,
             maxAttempts: 0,
             terminal: true,
@@ -6560,7 +6603,7 @@ export class AppState {
    *
    * Crash/hang fix (2026-06-05): a single "save Natively API key" action can
    * fire up to TWO reconfigure calls back-to-back — one from the
-   * `set-natively-api-key` handler (which auto-promotes the STT provider to
+   * `set-app-api-key` handler (which auto-promotes the STT provider to
    * 'natively' and reconfigures), and one from the renderer's follow-up
    * `set-stt-provider('natively')` call. Each call tears down and rebuilds the
    * native captures (SystemAudioCapture / MicrophoneCapture → CoreAudio /
@@ -8010,6 +8053,15 @@ export class AppState {
 
   private async startMeetingTransition(metadata?: any): Promise<void> {
     console.log('[Main] Starting Meeting...', metadata);
+    // A new meeting starts with no on-screen answer to restore, and its first
+    // capture must be sent even if it looks like the previous meeting's last
+    // screen. Both caches are meeting-scoped; clear them where the start
+    // actually runs (inside the lifecycle queue), not in the public wrapper.
+    this.clearRestorableAnswers();
+    try { this.getIntelligenceManager().resetSessionBudget(); } catch { /* budget is optional in a partial build */ }
+    try {
+      (require('./services/screen/visionSendGate') as typeof import('./services/screen/visionSendGate')).clearVisionSendGate();
+    } catch { /* gate is optional in a partial build */ }
     this._meetingAudioRequest = metadata?.audio
       ? { inputDeviceId: metadata.audio.inputDeviceId, outputDeviceId: metadata.audio.outputDeviceId }
       : null;
@@ -8151,21 +8203,6 @@ export class AppState {
         setTimeout(() => this._broadcastToAllWindows('auto-answer:access-required', { reason: 'meeting_start' }), 1500);
       }
     } catch { /* a prompt, never a blocker */ }
-    // A Pro mode switched off, or the résumé the trial's end removed, while
-    // nothing was on screen to say so (services/proStandDownNotice.ts): the
-    // overlay says it at the start of every meeting until it is closed.
-    // Pro back in the meantime (a pack's included): forgotten instead.
-    try {
-      const { readProStandDownNotice, clearProStandDownNotice } = require('./services/proStandDownNotice') as typeof import('./services/proStandDownNotice');
-      const { isProOrTrialActive } = require('./services/proAccess') as typeof import('./services/proAccess');
-      const sm = SettingsManager.getInstance();
-      const notice = readProStandDownNotice(sm);
-      if (notice && isProOrTrialActive()) {
-        clearProStandDownNotice(sm);
-        // An overlay already holding it takes it down too.
-        this._broadcastToAllWindows('pro:stand-down-notice', null);
-      } else if (notice) setTimeout(() => this._broadcastToAllWindows('pro:stand-down-notice', notice), 1500);
-    } catch { /* a notice, never a blocker */ }
     // Load the Auto Answer decider before the first question, so that decision
     // is not the one waiting on a ~0.5 s model load (no-op when off or absent).
     try { if (this.isAutoAnswerActive()) this.autoAnswerDecider().warmUp(); } catch { /* optional */ }
@@ -8463,8 +8500,8 @@ export class AppState {
    * `_endMeetingInFlight` guard below is retained — it protects the
    * synchronous teardown block specifically, which the queue does not replace.
    */
-  public endMeeting(): Promise<void> {
-    return this._meetingLifecycle.stop(() => this.endMeetingTransition());
+  public endMeeting(options: { keepHidden?: boolean } = {}): Promise<void> {
+    return this._meetingLifecycle.stop(() => this.endMeetingTransition(options));
   }
 
   /**
@@ -8601,7 +8638,7 @@ export class AppState {
     meetingMuteSync.setMeetingActive(false);
   }
 
-  private async endMeetingTransition(): Promise<void> {
+  private async endMeetingTransition(options: { keepHidden?: boolean } = {}): Promise<void> {
     cancelSessionCalendarLink();
     // No more speaking reports once Stop is pressed; the save closes what was open.
     // The mic is live again (no meeting-app mute outside a meeting).
@@ -8667,7 +8704,7 @@ export class AppState {
     //
     // The notepad open at Stop (2026-10-31): its notes are written now, so it
     // stays in front and the launcher waits until it is closed (onClosedByUser).
-    this.windowHelper.setWindowMode('launcher', this.isUndetectable ? true : undefined, { hidden: this.notesWindowHelper.isVisible() });
+    this.windowHelper.setWindowMode('launcher', this.isUndetectable ? true : undefined, { hidden: options.keepHidden === true || this.notesWindowHelper.isVisible() });
 
     // ─── CLEAR THE OVERLAY TREE WHILE IT IS HIDDEN ─────────────────────────
     // The overlay BrowserWindow is PERSISTENT — created once with show:false
@@ -8999,6 +9036,9 @@ export class AppState {
         clearImmediate(pendingFlushHandle);
         pendingFlushHandle = null;
       }
+      // Overlay stays visible in exam mode — it has content protection
+      // (NSWindowSharingNone / WDA_EXCLUDEFROMCAPTURE), so the proctor
+      // cannot capture it. Clipboard delivery still runs alongside.
       // Reset here, not only in the immediate's callback: a manual flush has
       // done the work the queued one was going to do, so the next queueBatch
       // must be able to arm a fresh immediate rather than be dropped.
@@ -9021,7 +9061,14 @@ export class AppState {
         flushBatchesNow();
       });
     };
+    let lastExamGeneration: number | undefined;
     const queueBatch = (kind: BatchKind, item: any) => {
+      if (!this.getExamMode()) {
+        lastExamGeneration = undefined;
+      } else if (typeof item?.generationId === 'number' && item.generationId !== lastExamGeneration) {
+        lastExamGeneration = item.generationId;
+        try { clipboard.writeText(''); } catch { /* clear stale answer */ }
+      }
       let arr = tokenBatches.get(kind);
       if (!arr) { arr = []; tokenBatches.set(kind, arr); }
       arr.push(item);
@@ -9031,7 +9078,9 @@ export class AppState {
     // the renderer sees (..., last tokens, final answer) and not (..., final
     // answer, trailing tokens) — the latter would clobber the just-finalized
     // row with appended text from a pending setImmediate batch.
-    const flushBatchesBeforeFinal = flushBatchesNow;
+    const flushBatchesBeforeFinal = () => {
+      flushBatchesNow();
+    };
 
     // The paired phone gets every answer the overlay gets, streamed as it is
     // written: Auto Answer, the buttons, coaching cards, corrected code.
@@ -9073,6 +9122,7 @@ export class AppState {
     })
 
     this.intelligenceManager.on('suggested_answer', (answer: string, question: string, confidence: number, generationId?: number, sourceLabel?: string, stopReason?: string) => {
+      this.copyExamAnswerText(answer);
       // Phase 4 defense-in-depth (forensic-report §6b): forward the optional
       // generationId the engine emits. Id-less emits (legacy answerLLM path,
       // code-hint, brainstorm) continue to ship without it — the renderer
@@ -9090,6 +9140,8 @@ export class AppState {
       // what it answered (the live "late CGPA answer" report). The renderer
       // uses this stamp to drop or visibly label stale finals.
       this.sendToWindow(win, 'intelligence-suggested-answer', { answer, question, confidence, generationId, sourceLabel: sourceLabel ?? 'General knowledge', emittedAt: Date.now(), ...(stopReason ? { stopReason } : {}) })
+      this.recordRestorableAnswer('suggested', answer, question);
+      this.getIntelligenceManager().noteAnswerSpend(question, answer);
 
     })
 
@@ -9124,6 +9176,7 @@ export class AppState {
     })
     this.intelligenceManager.on('code_correction', (info: { question: string; answer: string; note: string; reVerified: boolean }) => {
       flushBatchesBeforeFinal();
+      this.copyExamAnswerText(info?.answer);
       const win = answerWindow()
       this.sendToWindow(win, 'intelligence-code-correction', info)
     })
@@ -9136,6 +9189,8 @@ export class AppState {
       // Sprint 9: flush any pending batched tokens first so the renderer
       // sees them before the coaching card swap.
       flushBatchesBeforeFinal();
+      const script = payload && typeof payload === 'object' ? (payload as { exactScript?: unknown }).exactScript : undefined;
+      this.copyExamAnswerText(script);
       const win = answerWindow()
       this.sendToWindow(win, 'intelligence-negotiation-coaching', { payload })
     })
@@ -9147,13 +9202,17 @@ export class AppState {
 
     this.intelligenceManager.on('refined_answer', (answer: string, intent: string) => {
       flushBatchesBeforeFinal();
+      this.copyExamAnswerText(answer);
       const win = answerWindow()
       this.sendToWindow(win, 'intelligence-refined-answer', { answer, intent })
+      this.recordRestorableAnswer('refined', answer, intent);
+      this.getIntelligenceManager().noteAnswerSpend(intent, answer);
 
     })
 
     this.intelligenceManager.on('recap', (summary: string) => {
       flushBatchesBeforeFinal();
+      this.copyExamAnswerText(summary);
       const win = answerWindow()
       this.sendToWindow(win, 'intelligence-recap', { summary })
     })
@@ -9165,6 +9224,7 @@ export class AppState {
 
     this.intelligenceManager.on('clarify', (clarification: string) => {
       flushBatchesBeforeFinal();
+      this.copyExamAnswerText(clarification);
       const win = answerWindow()
       this.sendToWindow(win, 'intelligence-clarify', { clarification })
     })
@@ -9176,6 +9236,7 @@ export class AppState {
 
     this.intelligenceManager.on('follow_up_questions_update', (questions: string) => {
       flushBatchesBeforeFinal();
+      this.copyExamAnswerText(questions);
       const win = answerWindow()
       this.sendToWindow(win, 'intelligence-follow-up-questions-update', { questions })
     })
@@ -9194,6 +9255,7 @@ export class AppState {
 
     this.intelligenceManager.on('live_helper', (text: string, action: LiveHelperAction) => {
       flushBatchesBeforeFinal();
+      this.copyExamAnswerText(text);
       const win = answerWindow()
       if (liveHelperDisplayKind(action) === 'clarify') this.sendToWindow(win, 'intelligence-clarify', { clarification: text })
       else this.sendToWindow(win, 'intelligence-recap', { summary: text })
@@ -9207,22 +9269,24 @@ export class AppState {
 
     this.intelligenceManager.on('custom_button', (text: string) => {
       flushBatchesBeforeFinal();
+      this.copyExamAnswerText(text);
       this.sendToWindow(answerWindow(), 'intelligence-recap', { summary: text })
     })
 
     this.intelligenceManager.on('manual_answer_started', () => {
-      // MODE 5 (submit-manual-question): an answer to a question the caller
-      // supplies, not to the speech heard. Inside the feedback window it says
-      // the automatic answer missed; Auto Answer keeps what it heard (unlike
-      // onManualWhatToAnswer). No renderer calls it today.
+      // The hotkey/click commits whatever Auto Answer was offering — and,
+      // inside the feedback window, says the automatic answer missed.
       this.simpleAutoAnswer.onManualAnswerStarted();
       const win = answerWindow()
       this.sendToWindow(win, 'intelligence-manual-started')
     })
 
     this.intelligenceManager.on('manual_answer_result', (answer: string, question: string) => {
+      this.copyExamAnswerText(answer);
       const win = answerWindow()
       this.sendToWindow(win, 'intelligence-manual-result', { answer, question })
+      this.recordRestorableAnswer('manual', answer, question);
+      this.getIntelligenceManager().noteAnswerSpend(question, answer);
 
     })
 
@@ -9238,6 +9302,17 @@ export class AppState {
       // Words that arrived before the failure go first, as for a final answer.
       // Sent after it, they opened a new row under the failure line that
       // nothing ever closed.
+      if (this.getExamMode() && !this._panicActive) {
+        const message = error?.message || 'The model failed'
+        try { PhoneMirrorService.getInstance().publishError(crypto.randomUUID(), message) } catch { /* mirror only */ }
+        // Notify renderer of exam error so UI can show feedback
+        try {
+          const wins = BrowserWindow.getAllWindows().filter(w => !w.isDestroyed());
+          for (const w of wins) {
+            w.webContents.send('exam-error', { message });
+          }
+        } catch { /* renderer notification is best-effort */ }
+      }
       flushBatchesBeforeFinal()
       const win = answerWindow()
       this.sendToWindow(win, 'intelligence-error', { error: error.message, mode })
@@ -9449,6 +9524,29 @@ export class AppState {
   }
 
   // Window management methods
+  public setupOllamaIpcHandlers(): void {
+    ipcMain.handle('get-ollama-models', async () => {
+      try {
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 2000); // 2s timeout for detection
+
+        const response = await fetch('http://localhost:11434/api/tags', {
+          signal: controller.signal
+        });
+        clearTimeout(timeoutId);
+
+        if (response.ok) {
+          const data = await response.json();
+          // data.models is an array of objects: { name: "llama3:latest", ... }
+          return data.models.map((m: any) => m.name);
+        }
+        return [];
+      } catch (error) {
+        // console.warn("Ollama detection failed:", error);
+        return [];
+      }
+    });
+  }
 
   public createWindow(): void {
     this.windowHelper.createWindow()
@@ -9508,109 +9606,6 @@ export class AppState {
     this.setView("queue")
   }
 
-  /**
-   * Presentation-mirror hide (#630): the same hide and restore a screenshot
-   * uses, without the capture. Restores without focus.
-   */
-  public hideWindowsForMirroring(): ScreenshotCaptureSession {
-    const session = this.createScreenshotCaptureSession('full', false);
-    this.hideWindowsForScreenshot(session);
-    return session;
-  }
-
-  public restoreWindowsAfterMirroring(session: ScreenshotCaptureSession): void {
-    this.restoreWindowsAfterScreenshot(session);
-  }
-
-  /**
-   * A window opened by itself while mirrored and was hidden again. Restore the
-   * later state (its window mode: a meeting that started mid-mirror comes back
-   * as the overlay) and keep the main window and notepad if either hide saw them.
-   */
-  public mergeMirroringHides(earlier: ScreenshotCaptureSession, later: ScreenshotCaptureSession): ScreenshotCaptureSession {
-    return {
-      ...later,
-      wasMainWindowVisible: earlier.wasMainWindowVisible || later.wasMainWindowVisible,
-      wasNotesVisible: earlier.wasNotesVisible || later.wasNotesVisible,
-      wasStealthTypingActive: earlier.wasStealthTypingActive || later.wasStealthTypingActive,
-    };
-  }
-
-  /** Whether a window hideWindowsForMirroring() would hide is on screen. */
-  public isAnyMirrorHideableWindowVisible(): boolean {
-    const shown = (win: BrowserWindow | null | undefined) => !!win && !win.isDestroyed() && win.isVisible();
-    return this.windowHelper.isVisible()
-      || shown(this.settingsWindowHelper.getSettingsWindow())
-      || shown(this.modelSelectorWindowHelper.getWindow())
-      || this.notesWindowHelper.isVisible();
-  }
-
-  /**
-   * Toggle Visibility and the tray's Show (#630). The presentation-mirror
-   * guard first restores whatever it hid (main window, notepad, Settings),
-   * through the screenshot restore; `show` runs only when the main window is
-   * still hidden after that. Running the toggle on a just-restored window
-   * would hide it again.
-   *
-   * The first press of a mirror then tells the user, in the window just
-   * shown, that the screen is mirrored and Natively is on the other display
-   * too. Without that it vanished and came back with no word on why.
-   */
-  /**
-   * Show or Hide from the phone mirror (#667): the same toggle as Toggle
-   * Visibility (Cmd+B / Ctrl+B) and the tray's Toggle Window, mirror reveal
-   * included. The phone sends the state it wants, so a repeat or a stale
-   * label does nothing (services/phoneVisibility.ts).
-   */
-  public setVisibilityFromPhone(visible: boolean, requestId?: string): void {
-    this.phoneVisibility?.request(visible, requestId);
-  }
-
-  private revealAfterMirrorHide(show: () => void): void {
-    const reveal = presentationMirrorGuard?.noteUserReveal();
-    if (!(reveal?.restored && this.windowHelper.isVisible())) show();
-    if (reveal?.firstWhileMirrored && this.windowHelper.isVisible()) {
-      this.sendMirrorNotice('shown-while-mirrored');
-    }
-  }
-
-  /**
-   * The windows the presentation-mirror guard hides and restores (#630), so
-   * the ones mirrorShowGate holds off a mirrored screen: launcher, overlay and
-   * its pill and toggle, Settings, the model selector and the notepad.
-   */
-  public isMirrorGuardedWindow(win: GateableWindow): boolean {
-    const guarded = [
-      this.windowHelper.getLauncherWindow(),
-      this.windowHelper.getOverlayWindow(),
-      this.windowHelper.getPillWindow(),
-      this.windowHelper.getToggleWindow(),
-      this.settingsWindowHelper.getSettingsWindow(),
-      this.modelSelectorWindowHelper.getWindow(),
-      this.notesWindowHelper.getWindow(),
-    ];
-    return guarded.some((w) => !!w && (w as unknown) === win);
-  }
-
-  /**
-   * The presentation-mirror notices (#630), shown by the main window:
-   *   - 'shown-after-mirror': the mirror ended and the windows the guard hid
-   *     are back. Only then: during the mirror the notice would be on the
-   *     projector too.
-   *   - 'shown-while-mirrored': the user showed Natively while mirrored, so it
-   *     is on the projector anyway; the notice says so, and how to hide it.
-   */
-  public sendMirrorNotice(kind: 'shown-after-mirror' | 'shown-while-mirrored'): void {
-    const win = this.windowHelper.getCurrentWindowMode() === 'overlay'
-      ? this.windowHelper.getOverlayWindow()
-      : this.windowHelper.getLauncherWindow();
-    if (win && !win.isDestroyed()) win.webContents.send('stealth:mirror-notice', kind);
-  }
-
-  public isScreenshotCaptureInProgress(): boolean {
-    return this.screenshotCaptureInProgress;
-  }
-
   private createScreenshotCaptureSession(
     captureKind: ScreenshotCaptureKind,
     restoreFocus: boolean
@@ -9654,6 +9649,7 @@ export class AppState {
    * of truth for whether engaging is legal right now.
    */
   private restoreStealthTypingAfterScreenshot(): void {
+    if (this.getExamMode()) return;
     try {
       // eslint-disable-next-line @typescript-eslint/no-var-requires
       const { StealthKeyboardManager } = require('./services/StealthKeyboardManager');
@@ -9765,9 +9761,6 @@ export class AppState {
 
     const session = this.createScreenshotCaptureSession(captureKind, restoreFocus);
     this.screenshotCaptureInProgress = true;
-    // The phone mirror's Show / Hide button ignores this hide, and a tap
-    // during it waits for the restore (#667).
-    this.phoneVisibility?.holdStart();
 
     try {
       this.hideWindowsForScreenshot(session);
@@ -9785,7 +9778,6 @@ export class AppState {
         this.restoreWindowsAfterScreenshot(session);
       } finally {
         this.screenshotCaptureInProgress = false;
-        this.phoneVisibility?.holdEnd();
       }
     }
   }
@@ -9807,12 +9799,10 @@ export class AppState {
     const screenshotPath = await this.takeScreenshot(false);
     const preview = await this.getImagePreview(screenshotPath);
     guideScreenshotTaken();
-    // Ensure the window is visible so the user can see the response without stealing focus
+    // Overlay is content-protected — safe to show in exam mode.
     this.showMainWindow(true);
-    // win.focus() can cause macOS to re-activate the app. Re-hide the dock
-    // if we are in undetectable mode.
     if (process.platform === 'darwin' && this.isUndetectable) {
-      if (app.dock) app.dock.hide();  // app.dock is macOS-only (undefined elsewhere); darwin+isUndetectable gated at 6599
+      if (app.dock) app.dock.hide();
     }
     const mainWindow = this.getMainWindow();
     this.sendToWindow(mainWindow, 'capture-and-process', {
@@ -10060,7 +10050,7 @@ export class AppState {
   public takePhoneChatImages(): string[] {
     const now = Date.now()
     const fresh = this.phoneImages.filter(
-      (img) => !img.used && now - img.at < AppState.PHONE_IMAGE_TTL_MS && fs.existsSync(img.path),
+      (img) => !img.used && now - img.at < AppState.PHONE_IMAGE_TTL_MS && imageExists(img.path),
     )
     for (const img of fresh) img.used = true
     return fresh.map((img) => img.path)
@@ -10070,10 +10060,6 @@ export class AppState {
     path: string
   ): Promise<{ success: boolean; error?: string }> {
     return this.screenshotHelper.deleteScreenshot(path)
-  }
-
-  public getScreenshotDirectories(): string[] {
-    return this.screenshotHelper.getScreenshotDirectories()
   }
 
   // New methods to move the window
@@ -10124,7 +10110,7 @@ export class AppState {
     trayIcon.setTemplateImage(choice.template);
 
     this.tray = new Tray(trayIcon)
-    this.tray.setToolTip('Natively') // This tooltip might also need update if we change global shortcut, but global shortcut is removed.
+    this.tray.setToolTip(brandOrNeutral('Natively')) // This tooltip might also need update if we change global shortcut, but global shortcut is removed.
     this.updateTrayMenu();
 
     // Double-click to show window
@@ -10142,7 +10128,7 @@ export class AppState {
     console.log('[Main] updateTrayMenu called. Screenshot Accelerator:', screenshotAccel);
 
     // Update tooltip for verification
-    this.tray.setToolTip('Natively');
+    this.tray.setToolTip(brandOrNeutral('Natively'));
 
     // Helper to format accelerator for display (e.g. CommandOrControl+H -> Cmd+H)
     const formatAccel = (accel: string) => {
@@ -10164,13 +10150,13 @@ export class AppState {
       {
         label: 'Show Natively',
         click: () => {
-          this.revealAfterMirrorHide(() => this.centerAndShowWindow())
+          this.centerAndShowWindow()
         }
       },
       {
         label: `Toggle Window (${displayToggle})`,
         click: () => {
-          this.revealAfterMirrorHide(() => this.toggleMainWindow(true))
+          this.toggleMainWindow(true)
         }
       },
       {
@@ -10234,6 +10220,19 @@ export class AppState {
     return this.hasDebugged
   }
 
+  /** Apply or clear the stealth proxy for the current undetectable flag. */
+  public applyStealthProxy(): void {
+    try {
+      const { applyElectronStealthProxy } = require('./utils/applyStealthProxy') as typeof import('./utils/applyStealthProxy');
+      const raw = SettingsManager.getInstance().get('stealthProxy');
+      void applyElectronStealthProxy(this.isUndetectable, raw).catch((err: unknown) => {
+        console.warn('[Stealth] proxy apply failed (non-fatal):', err);
+      });
+    } catch (err) {
+      console.warn('[Stealth] proxy apply threw (non-fatal):', err);
+    }
+  }
+
   public setUndetectable(state: boolean): void {
     const decision = decideToggle(this.isUndetectable, state);
 
@@ -10249,16 +10248,21 @@ export class AppState {
       return;
     }
 
+    if (!state && this.getExamMode()) {
+      console.warn('[Stealth] cannot disable undetectable while exam mode is active');
+      return;
+    }
+
     console.log(`[Stealth] setUndetectable(${state}) called`);
 
     this.isUndetectable = state
+    process.title = disguiseAppName(this.disguiseMode, process.platform, state);
     this.windowHelper.setContentProtection(state)
     this.settingsWindowHelper.setContentProtection(state)
     this.modelSelectorWindowHelper.setContentProtection(state)
     this.cropperWindowHelper.setContentProtection(state)
     this.notesWindowHelper.setContentProtection(state)
     foreignWindowCaptureGuard?.sync(state)
-    presentationMirrorGuard?.sync(state)
     // A meeting already running: its inactivity stop follows (a stop shows the launcher).
     try { this.meetingAutoStop.setUndetectable(state) } catch { /* auto-stop never blocks stealth */ }
 
@@ -10294,18 +10298,16 @@ export class AppState {
 
     // Persist state via SettingsManager
     SettingsManager.getInstance().set('isUndetectable', state);
+    // Proxy follows the flag: on applies a saved stealthProxy, off clears it.
+    this.applyStealthProxy();
 
-    // Rebuild the telemetry sink list to match the new stealth state. Turning
-    // undetectable ON drops the remote sinks (PostHog/Axiom/Sentry) so the app
-    // stops opening outbound connections to third-party analytics hosts; turning
-    // it OFF restores them (when their env credentials are present). configure
-    // with only `sinks` swaps the list in place — enabled/localEnabled/log path
-    // are untouched. Guarded: telemetry must never break a stealth toggle.
+    // A phone mirror already bound to 0.0.0.0 stays on the LAN until the socket
+    // is closed. Re-bind to loopback while undetectable; restore the saved LAN
+    // preference on the way out. Does not block the stealth toggle.
     try {
-      const { telemetryService } = require('./services/telemetry/TelemetryService');
-      telemetryService.configure({ sinks: buildTelemetrySinks(state, telemetrySinkDeps()) });
+      PhoneMirrorService.getInstance().reconcileUndetectableBind(state);
     } catch (err) {
-      console.warn('[Stealth] telemetry sink reconfigure threw (non-fatal):', err);
+      console.warn('[Stealth] phone-mirror bind reconcile threw (non-fatal):', err);
     }
 
     // Stealth network policy: silence periodic/automatic egress while
@@ -10531,6 +10533,31 @@ export class AppState {
     this.notesWindowHelper.reassertContentProtection();
   }
 
+  /**
+   * One entry point for an OS display change (add/remove/rescale/work-area
+   * move). Restores window placement, then re-asserts capture exclusion and
+   * the macOS dock/activation policy — the WindowServer can drop sharingType
+   * across a display reconfiguration. Cheap and idempotent; the caller
+   * debounces the event because it fires continuously during a drag.
+   */
+  public recoverAfterDisplayChange(): void {
+    try {
+      this.windowHelper.recoverAfterDisplayChange();
+    } catch (err) {
+      console.warn('[Main] window display-change recovery failed (non-fatal):', err);
+    }
+    try {
+      this.reassertAllContentProtection();
+    } catch (err) {
+      console.warn('[Main] content-protection re-assert after display change failed (non-fatal):', err);
+    }
+    try {
+      this.reassertUndetectableStealth();
+    } catch (err) {
+      console.warn('[Main] stealth re-assert after display change failed (non-fatal):', err);
+    }
+  }
+
   public getUndetectable(): boolean {
     return this.isUndetectable
   }
@@ -10549,6 +10576,10 @@ export class AppState {
   // reset sharingType) and drive the dock to hidden, retrying against the OS
   // ground truth so a late ready-to-show dock re-show is corrected.
   public applyInitialUndetectableState(): void {
+    // A persisted proxy has to be on before the rest of startup talks to the
+    // network. The whenReady hook applies it earlier; this covers a launch
+    // that reached here without that call.
+    this.applyStealthProxy();
     // Longer retry budget than the toggle path (~2.3s vs ~1.3s): at startup the
     // dock re-show lands at the launcher's ready-to-show, which on a cold launch
     // can arrive later than the toggle path's retry window. Extra isVisible()
@@ -10783,7 +10814,7 @@ export class AppState {
     if (process.platform === 'win32') {
       try {
         const { StealthKeyboardManager } = require('./services/StealthKeyboardManager');
-        StealthKeyboardManager.getInstance().setShortcutGuardEnabled(enabled);
+        StealthKeyboardManager.getInstance().setShortcutGuardEnabled(enabled && !this.getExamMode());
       } catch (e) {
         console.error('[AppState] failed to apply stealthShortcutGuard at runtime:', e);
       }
@@ -10859,6 +10890,195 @@ export class AppState {
     return true;
   }
 
+  public getExamMode(): boolean {
+    return SettingsManager.getInstance().get('examMode') === true;
+  }
+
+  public isStealthProxyValid(): boolean {
+    const sm = SettingsManager.getInstance();
+    const raw = sm.get('stealthProxy');
+    const proxyUrl = typeof raw === 'string' ? raw.trim() : '';
+    if (!proxyUrl) return false;
+    try {
+      const parsed = new URL(proxyUrl);
+      const p = parsed.protocol;
+      return p === 'http:' || p === 'https:' || p === 'socks:' || p === 'socks4:' || p === 'socks5:';
+    } catch { return false; }
+  }
+
+  public setExamMode(enabled: boolean): { success: boolean; reason?: string } {
+    if (enabled) {
+      if (!this.isStealthProxyValid()) {
+        console.warn('[AppState] exam mode blocked — stealth proxy missing or invalid');
+        return { success: false, reason: 'stealth-proxy-missing' };
+      }
+    }
+    if (enabled && !this.isUndetectable) {
+      this.setUndetectable(true);
+    }
+    const ok = SettingsManager.getInstance().set('examMode', enabled);
+    if (!ok) return { success: false, reason: 'settings-write-failed' };
+    if (!enabled && this.isUndetectable) {
+      this.setUndetectable(false);
+    }
+    if (enabled) this._panicActive = false;
+    if (enabled && !SettingsManager.getInstance().get('disguiseMode')) this.setDisguise('activity');
+    if (enabled) {
+      // CGEventTap/WH_KEYBOARD_LL is enumerable by proctoring software; exam delivery is phone + clipboard.
+      console.warn('[AppState] exam mode: stealth keyboard hook disabled (proctoring detection vector)');
+    }
+    try {
+      const { StealthKeyboardManager } = require('./services/StealthKeyboardManager');
+      const stealth = StealthKeyboardManager.getInstance();
+      if (enabled) {
+        stealth.setShortcutGuardEnabled(false);
+        stealth.stop();
+      } else if (process.platform === 'win32') {
+        stealth.setShortcutGuardEnabled(this.getStealthShortcutGuardEnabled());
+      }
+    } catch { /* stealth keyboard is optional */ }
+    if (enabled) {
+      // Proxy health monitoring — check every 60s while exam mode is on
+      if (this._proxyHealthInterval) clearInterval(this._proxyHealthInterval);
+      const proxyHealthCheck = () => {
+        if (!this.getExamMode()) { clearInterval(this._proxyHealthInterval!); this._proxyHealthInterval = undefined; return; }
+        const proxyUrl = SettingsManager.getInstance().get('stealthProxy') as string;
+        if (!proxyUrl) return;
+        try {
+          const url = new URL(proxyUrl);
+          const net = require('node:net');
+          const sock = net.createConnection({ host: url.hostname, port: Number(url.port) || (url.protocol === 'https:' ? 443 : 80) }, () => { sock.destroy(); });
+          sock.setTimeout(5000);
+          sock.on('timeout', () => { sock.destroy(); this.broadcastProxyHealth(false); });
+          sock.on('error', () => { sock.destroy(); this.broadcastProxyHealth(false); });
+          sock.on('connect', () => { sock.destroy(); this.broadcastProxyHealth(true); });
+        } catch { this.broadcastProxyHealth(false); }
+      };
+      proxyHealthCheck();
+      this._proxyHealthInterval = setInterval(proxyHealthCheck, 60_000);
+      (this._proxyHealthInterval as any).unref?.();
+    } else if (this._proxyHealthInterval) {
+      clearInterval(this._proxyHealthInterval);
+      this._proxyHealthInterval = undefined;
+    }
+    // Persist delivery mode so renderer can display it
+    try {
+      const { examAnswerDelivery } = require('../src/lib/examMode.mjs') as typeof import('../src/lib/examMode.mjs');
+      const mode = examAnswerDelivery({
+        examMode: enabled,
+        phoneConnected: PhoneMirrorService.getInstance().hasClients(),
+      });
+      SettingsManager.getInstance().set('examDeliveryMode', mode);
+    } catch { /* delivery mode display is non-critical */ }
+    this._broadcastToAllWindows('exam-mode-changed', enabled);
+    return { success: true };
+  }
+
+  private broadcastProxyHealth(healthy: boolean): void {
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (!win.isDestroyed()) win.webContents.send('proxy-health', { healthy });
+    }
+  }
+
+  /** Content protection on every window helper. Undetectable sets this too. */
+  public setContentProtection(enable: boolean): void {
+    this.windowHelper.setContentProtection(enable);
+    this.settingsWindowHelper.setContentProtection(enable);
+    this.modelSelectorWindowHelper.setContentProtection(enable);
+    this.cropperWindowHelper.setContentProtection(enable);
+    this.notesWindowHelper.setContentProtection(enable);
+  }
+
+  /** Whether exam mode clipboard delivery is active (phone+clipboard or clipboard-only). */
+  public examAnswersPhoneOnly(): boolean {
+    try {
+      const { examAnswerDelivery } = require('../src/lib/examMode.mjs') as typeof import('../src/lib/examMode.mjs');
+      const mode = examAnswerDelivery({
+        examMode: this.getExamMode(),
+        phoneConnected: PhoneMirrorService.getInstance().hasClients(),
+      });
+      return mode === 'phone-and-clipboard' || mode === 'clipboard-only';
+    } catch {
+      return false;
+    }
+  }
+
+  /** Copy exam answer to clipboard. Active for phone-and-clipboard or clipboard-only delivery modes. */
+  public copyExamAnswerText(text: unknown): void {
+    if (this._panicActive) return;
+    if (!this.examAnswersPhoneOnly()) return;
+    if (typeof text !== 'string' || !text.trim()) return;
+    try {
+      const { writeClipboardText } = require('./services/clipboardText') as typeof import('./services/clipboardText');
+      writeClipboardText(text);
+    } catch { /* clipboard:write-text */ }
+    this.showExamAnswerToast(text.trim());
+  }
+
+  private showExamAnswerToast(text: string): void {
+    try {
+      const display = require('electron').screen.getPrimaryDisplay();
+      const { width } = display.workAreaSize;
+      const lines = text.split('\n').slice(0, 3);
+      const short = lines.map(l => l.slice(0, 120)).join('\n');
+      const lineCount = short.split('\n').length;
+      const height = 40 + lineCount * 28;
+      const toast = new BrowserWindow({
+        width: 380,
+        height,
+        x: width - 400,
+        y: 20,
+        frame: false,
+        transparent: true,
+        alwaysOnTop: true,
+        skipTaskbar: true,
+        focusable: false,
+        hasShadow: false,
+        resizable: false,
+        show: false,
+        webPreferences: { nodeIntegration: false, contextIsolation: true },
+      });
+      toast.setIgnoreMouseEvents(true);
+      toast.setContentProtection(true);
+      // Not the raw call: it flips the macOS activation policy (Dock tile) — see utils/macDockPolicy.ts.
+      setVisibleOnAllWorkspacesKeepingDock(toast, true, false);
+      toast.setAlwaysOnTop(true, 'screen-saver');
+      const escaped = short.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/\n/g, '<br>');
+      const html = `<html><body style="margin:0;background:rgba(0,0,0,0.88);border-radius:12px;padding:14px 18px;font:bold 20px/1.35 -apple-system,sans-serif;color:#fff;overflow:hidden;user-select:none;-webkit-font-smoothing:antialiased;">${escaped}</body></html>`;
+      toast.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+      const duration = short.length > 80 ? 5000 : 3000;
+      toast.once('ready-to-show', () => {
+        toast.showInactive();
+        setTimeout(() => { try { toast.destroy(); } catch {} }, duration);
+      });
+    } catch { /* toast is optional — clipboard still has the answer */ }
+  }
+
+  private hideAllAppWindows(): void {
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (!win.isDestroyed()) win.hide();
+    }
+  }
+
+  public clearPanic(): void { this._panicActive = false; }
+
+  public panicHide(): void {
+    this._panicActive = true;
+    try { this.intelligenceManager.supersedeLiveAnswers(); } catch { /* no active session */ }
+    try { require('./services/StealthKeyboardManager').StealthKeyboardManager.getInstance().stop(); } catch { /* no active session */ }
+    this.hideAllAppWindows();
+    this.stopAudioTest();
+    try { require('./services/dictation/wireDictation').cancelDictation(); } catch { /* no dictation */ }
+    if (this.isMeetingActive) {
+      void this.endMeeting({ keepHidden: true })
+        .catch((err) => console.error('[Main] panic-hide endMeeting failed:', err))
+        .finally(() => this.hideAllAppWindows());
+    }
+    clipboard.writeText('');
+    try { void PhoneMirrorService.getInstance().panicStop().catch(() => {}); } catch { /* no active mirror */ }
+    this._broadcastToAllWindows('panic-hide', true);
+  }
+
   public setDisguise(mode: 'terminal' | 'settings' | 'activity' | 'none'): void {
     mode = normalizeDisguiseMode(mode);
     this.disguiseMode = mode;
@@ -10907,7 +11127,7 @@ export class AppState {
     marker.__nativelyTitleGuard = true;
     wc.on('page-title-updated', createPageTitleGuard({
       isUndetectable: () => this.isUndetectable,
-      disguiseTitle: () => disguiseAppName(this.disguiseMode, process.platform).trim(),
+      disguiseTitle: () => disguiseAppName(this.disguiseMode, process.platform, this.isUndetectable).trim(),
       setTitle: (title) => { if (!win.isDestroyed()) win.setTitle(title); },
     }));
   }
@@ -10935,6 +11155,8 @@ export class AppState {
       { label: 'model-selector', win: this.modelSelectorWindowHelper.getWindow() },
       { label: 'cropper', win: this.cropperWindowHelper.getCropperWindow() },
       { label: 'notes', win: this.notesWindowHelper.getWindow() },
+      { label: 'popover-catcher', win: this.windowHelper.getPopoverCatcherWindow() },
+      { label: 'capture-host', win: (() => { try { return require('./audio/fallback/captureHost').captureHost()?.win; } catch { return null; } })() },
     ];
   }
 
@@ -10954,7 +11176,7 @@ export class AppState {
   }
 
   private _applyDisguise(mode: 'terminal' | 'settings' | 'activity' | 'none'): void {
-    const appName = disguiseAppName(mode, process.platform);
+    const appName = disguiseAppName(mode, process.platform, this.isUndetectable);
     const isWin = process.platform === 'win32';
     const isMac = process.platform === 'darwin';
 
@@ -11222,32 +11444,13 @@ async function initializeApp() {
   // No renderer may open another Electron window: a target="_blank" link used
   // to spawn a default BrowserWindow — its own taskbar button on Windows and no
   // content protection, even in undetectable mode. https goes to the default
-  // browser (the 'open-external' rule); everything else is dropped. Registered
-  // before whenReady so it covers every window. See utils/windowOpenPolicy.ts.
-  //
-  // Nor may a renderer move its own window to another page (audit 2026-12-02):
-  // a link with no target in an AI answer loaded the website inside the
-  // launcher with the preload attached, so the outside page got
-  // window.electronAPI. 'will-navigate' keeps every window on the app's own
-  // document and sends an https link to the default browser the same way;
-  // 'will-redirect' is refused outright.
+  // browser (the 'open-external' rule); everything else is dropped. A plain
+  // <a href> never hits that handler — it navigates this window, and preload
+  // would expose electronAPI on the new origin. Foreign origins are cancelled;
+  // https is handed to the browser. Registered before whenReady so it covers
+  // every window. See utils/windowOpenPolicy.ts.
   app.on('web-contents-created', (_event, contents) => {
     contents.setWindowOpenHandler(({ url }) => {
-      sendLinkOutside(url, 'window.open');
-      return { action: 'deny' };
-    });
-    contents.on('will-navigate', (event, url) => {
-      if (isSameDocumentNavigation(contents.getURL(), url)) return;
-      event.preventDefault();
-      sendLinkOutside(url, 'navigation');
-    });
-    contents.on('will-redirect', (event, url) => {
-      if (isSameDocumentNavigation(contents.getURL(), url)) return;
-      event.preventDefault();
-      console.warn('[Main] Blocked redirect', { protocol: url.split(':')[0] });
-    });
-
-    function sendLinkOutside(url: string, what: 'window.open' | 'navigation'): void {
       if (shouldOpenExternally(url)) {
         // Through the funnel service, so a checkout link opened this way leaves
         // tagged and counted exactly like one sent through 'open-external'.
@@ -11260,9 +11463,34 @@ async function initializeApp() {
           .then((opened: boolean) => { if (!opened) console.warn('[Main] openExternal failed'); })
           .catch(() => { /* already reported */ });
       } else {
-        console.warn(`[Main] Blocked ${what}`, { protocol: url.split(':')[0] });
+        console.warn('[Main] Blocked window.open', { protocol: url.split(':')[0] });
       }
-    }
+      return { action: 'deny' };
+    });
+
+    contents.on('will-navigate', (event, url) => {
+      try {
+        if (allowsInAppNavigation(contents.getURL(), url)) return;
+        event.preventDefault();
+        if (shouldOpenExternally(url)) {
+          shell.openExternal(url).catch(() => console.warn('[Main] openExternal failed'));
+        }
+      } catch {
+        event.preventDefault();
+      }
+    });
+
+    contents.on('will-redirect', (event, url) => {
+      try {
+        if (!allowsInAppNavigation(contents.getURL(), url)) event.preventDefault();
+      } catch {
+        event.preventDefault();
+      }
+    });
+
+    contents.on('will-attach-webview', (event) => {
+      event.preventDefault();
+    });
   });
 
   // Attach the window-title guard to EVERY BrowserWindow at creation time, so
@@ -11390,11 +11618,24 @@ async function initializeApp() {
   // utils/macDockPolicy.ts.
   // We read isUndetectable directly from settings here — AppState singleton isn't
   // constructed yet, so we cannot call appState.getUndetectable().
+  // Stealth proxy first, before telemetry and the other startup clients.
+  // No-op unless undetectable mode was saved with a proxy URL.
+  try {
+    const stealthSettings = SettingsManager.getInstance();
+    if (stealthSettings.get('isUndetectable')) {
+      const { applyElectronStealthProxy } = require('./utils/applyStealthProxy') as typeof import('./utils/applyStealthProxy');
+      void applyElectronStealthProxy(true, stealthSettings.get('stealthProxy')).catch((err: unknown) => {
+        console.warn('[Stealth] startup proxy apply failed (non-fatal):', err);
+      });
+    }
+  } catch (err) {
+    console.warn('[Stealth] startup proxy apply threw (non-fatal):', err);
+  }
   if (process.platform === 'darwin') {
     // SettingsManager is already statically imported — no require() needed.
     const isUndetectableOnStartup = SettingsManager.getInstance().get('isUndetectable') ?? false;
     if (isUndetectableOnStartup) {
-      process.title = disguiseAppName(normalizeDisguiseMode(SettingsManager.getInstance().get('disguiseMode')), process.platform);
+      process.title = disguiseAppName(normalizeDisguiseMode(SettingsManager.getInstance().get('disguiseMode')), process.platform, true);
       if (app.dock) app.dock.hide();  // app.dock is macOS-only (undefined elsewhere); darwin gated at 7445
     }
   }
@@ -11433,15 +11674,10 @@ async function initializeApp() {
     const userDataPath = app.getPath('userData');
     const telemetryEnabledSetting = SettingsManager.getInstance().get('telemetryEnabled');
 
-    // Remote sinks are built from env (set at app launch / packaged build). Each
-    // is added ONLY when its credential is present, so unset = silently local-only.
-    // In undetectable mode the remote sinks are suppressed entirely (see
-    // buildTelemetrySinks): the user is hiding from an OS-level proctor, and an
-    // outbound connection to an analytics host would give the app away over the
-    // network. Local JSONL always remains.
+    // Local JSONL is the ONLY telemetry sink — there is no remote/third-party
+    // sink (see telemetry/telemetrySinks.ts), so stealth state is irrelevant here.
     const release = (typeof app.getVersion === 'function' ? app.getVersion() : undefined) || process.env.APP_VERSION || 'unknown';
-    const isUndetectable = SettingsManager.getInstance().get('isUndetectable') ?? false;
-    const sinks = buildTelemetrySinks(isUndetectable, telemetrySinkDeps());
+    const sinks = buildTelemetrySinks();
 
     telemetryService.configure({
       userDataPath,
@@ -11449,10 +11685,9 @@ async function initializeApp() {
       localEnabled: true,
       sinks,
     });
-    const remote = sinks.filter(s => s.name !== 'local-jsonl').map(s => s.name);
-    console.log(`[Telemetry] sinks: local-jsonl${remote.length ? ' + ' + remote.join(' + ') : ' (remote unconfigured)'} release=${release}${isUndetectable ? ' [undetectable: remote sinks suppressed]' : ''}`);
+    console.log(`[Telemetry] sinks: local-jsonl only release=${release}`);
     telemetryService.track({ name: 'app_start', properties: { platform: process.platform, release } });
-    logStartupPhase('telemetry-configure:complete', { release, remoteSinks: remote, undetectable: isUndetectable });
+    logStartupPhase('telemetry-configure:complete', { release });
   } catch (err) {
     console.warn('[Init] TelemetryService configure threw (non-fatal):', err);
   }
@@ -11466,11 +11701,21 @@ async function initializeApp() {
 
   // 4. Initialize State
   logStartupPhase('app-state:get-instance:start');
-  const appState = AppState.getInstance()
+  appState = AppState.getInstance()
   logStartupPhase('app-state:get-instance:complete')
 
   // Explicitly load credentials into helpers
   appState.processingHelper.loadStoredCredentials();
+
+  // G1 reconciliation: if examMode persisted across restart, re-apply the stealth
+  // bundle (keyboard hooks, content protection, disguise) that the pre-AppState
+  // startup path at 11485-11503 cannot reach.
+  if (appState.getExamMode()) {
+    const result = appState.setExamMode(true);
+    if (result && typeof (result as any).then === 'function') {
+      (result as any).catch((err: any) => console.warn('[G1] Exam mode reconciliation failed:', err));
+    }
+  }
 
   // Seed the un-deletable General mode once at startup. Idempotent.
   try {
@@ -11580,9 +11825,13 @@ async function initializeApp() {
   // above before this block — do NOT call them again here to avoid double key-load.
 
   // Anonymous install ping - one-time, non-blocking
-  // See electron/services/InstallPingManager.ts for privacy details
-  const { sendAnonymousInstallPing } = require('./services/InstallPingManager');
-  sendAnonymousInstallPing();
+  // See electron/services/InstallPingManager.ts for privacy details.
+  // Skip it while exam mode or undetectable is on: the payload is branded.
+  const installPingSettings = SettingsManager.getInstance();
+  if (!installPingSettings.get('examMode') && !installPingSettings.get('isUndetectable')) {
+    const { sendAnonymousInstallPing } = require('./services/InstallPingManager');
+    sendAnonymousInstallPing();
+  }
 
   // Usage outbox — durable delivery of client-reported (BYOK) usage events.
   //
@@ -11820,6 +12069,33 @@ if (process.env.THINKING_MATRIX === '1') {
   // and re-created windows) gets the title guard at creation time.
   appState.applyInitialDisguise();
 
+  // Dev-only: let tools/proctor-sim show/hide the real overlay from outside.
+  if (!app.isPackaged && process.env.NATIVELY_PROCTOR_SIM_CTL) {
+    try {
+      const { startProctorSimControl } = require('./utils/proctorSimControl') as typeof import('./utils/proctorSimControl');
+      startProctorSimControl(process.env.NATIVELY_PROCTOR_SIM_CTL, {
+        hideLauncher: () => appState.hideMainWindow(),
+        showOverlay: () => appState.getWindowHelper().showOverlay(),
+        hideOverlay: () => appState.getWindowHelper().hideOverlay(),
+        markOverlay: (on: boolean) => {
+          const overlay = appState.getWindowHelper().getOverlayWindow();
+          if (!overlay || overlay.isDestroyed()) return;
+          void overlay.webContents.executeJavaScript(`(() => {
+            let el = document.getElementById('proctor-sim-mark');
+            if (${on}) {
+              if (!el) { el = document.createElement('div'); el.id = 'proctor-sim-mark'; document.body.appendChild(el); }
+              el.style.cssText = 'position:fixed;inset:0;background:#ff00ff;z-index:2147483647;pointer-events:none';
+            } else if (el) el.remove();
+          })()`).catch(() => {});
+        },
+        quit: () => app.quit(),
+      });
+      console.log('[ProctorSim] control channel at', process.env.NATIVELY_PROCTOR_SIM_CTL);
+    } catch (e) {
+      console.warn('[ProctorSim] control channel failed:', (e as Error)?.message ?? e);
+    }
+  }
+
   // A saved Natively key whose plan includes Pro, with no Pro licence on this
   // device, used to stay that way forever (activation ran once, at key save, and a
   // 5xx ended it). Reconcile shortly after launch — late enough to stay off the
@@ -11921,7 +12197,7 @@ if (process.env.THINKING_MATRIX === '1') {
   // table is populated. An explicit false remains the opt-out.
   if (process.platform === 'win32') {
     try {
-      if (appState.getStealthShortcutGuardEnabled()) {
+      if (appState.getStealthShortcutGuardEnabled() && !appState.getExamMode()) {
         const { StealthKeyboardManager } = require('./services/StealthKeyboardManager');
         StealthKeyboardManager.getInstance().setShortcutGuardEnabled(true);
       }
@@ -12034,6 +12310,30 @@ if (process.env.THINKING_MATRIX === '1') {
     };
     screen.on('display-added', revalidateOnDisplayChange);
     screen.on('display-removed', revalidateOnDisplayChange);
+
+    // Placement + stealth recovery. display-metrics-changed fires continuously
+    // while the user drags a window across displays or the OS animates a
+    // resolution change, so coalesce to one recovery after the burst settles.
+    // 250 ms debounce keeps the whole recovery (bounds + content protection)
+    // well inside the 500 ms budget while never running mid-drag.
+    let displayRecoveryTimer: NodeJS.Timeout | null = null;
+    const recoverOnDisplayMetricsChange = () => {
+      if (displayRecoveryTimer) return;
+      displayRecoveryTimer = setTimeout(() => {
+        displayRecoveryTimer = null;
+        try {
+          appState.recoverAfterDisplayChange();
+        } catch (err) {
+          console.error('[Main] display-change recovery threw:', err);
+        }
+        revalidateOnDisplayChange();
+      }, 250);
+      displayRecoveryTimer.unref?.();
+    };
+    screen.on('display-metrics-changed', recoverOnDisplayMetricsChange);
+    app.once('before-quit', () => {
+      if (displayRecoveryTimer) clearTimeout(displayRecoveryTimer);
+    });
   } catch (err) {
     console.warn('[Main] screen display listeners unavailable — display-change shortcut recovery disabled:', err);
   }
@@ -12170,7 +12470,10 @@ if (process.env.THINKING_MATRIX === '1') {
       }
     },
     requestStart: requestMeetingStart,
-    notify: electronNotify,
+    notify: (...args: Parameters<typeof electronNotify>) => {
+      if (appState.getExamMode()) return false; // suppress notifications during exam
+      return electronNotify(...args);
+    },
     closeNotification: closeDetectedNotification,
     // The launcher's "meeting detected" panel (App.tsx MeetingOfferToast). It
     // shows whenever the launcher is on screen; the notification is skipped
@@ -12320,7 +12623,7 @@ if (process.env.THINKING_MATRIX === '1') {
             console.warn('[Init] Microphone is restricted by device policy at startup.');
             appState.sendAudioCaptureFailed({
               channel: 'mic',
-              message: 'Microphone is blocked by device policy. Ask your administrator to allow it for Natively.',
+              message: brandOrNeutral('Microphone is blocked by device policy. Ask your administrator to allow it for Natively.'),
               attempt: 0,
               maxAttempts: 0,
               terminal: true,
@@ -12336,66 +12639,6 @@ if (process.env.THINKING_MATRIX === '1') {
         console.warn('[Init] Startup screen recording permission check failed:', e);
       }
     }, 800);
-  }
-
-  // Undetectable while the screen is mirrored to a projector or another
-  // display (#630, presentationMirrorGuard.ts): the windows are hidden until
-  // the mirror ends or the user presses Toggle Visibility. Polled while
-  // Undetectable is on; display changes and window shows check at once.
-  // mirrorShowGate holds a window that opens by itself (a meeting starting)
-  // before it reaches the screen; the show check is the fallback.
-  try {
-    // Deferred a tick: a show handler runs inside the show path, which still
-    // has its own visibility bookkeeping to finish.
-    let checkQueued = false;
-    const queueMirrorCheck = () => {
-      if (checkQueued) return;
-      checkQueued = true;
-      setTimeout(() => {
-        checkQueued = false;
-        presentationMirrorGuard?.check();
-      }, 0);
-    };
-    const mirrorShowGate = createMirrorShowGate({
-      isGuarded: (win) => appState.isMirrorGuardedWindow(win),
-      shouldHold: () => presentationMirrorGuard?.shouldHoldShow() ?? false,
-      onHeld: queueMirrorCheck,
-      log: (message) => console.log(message),
-    });
-    presentationMirrorGuard = createPresentationMirrorGuard({
-      readMirrorState: () => {
-        const { loadNativeModule } = require('./audio/nativeModuleLoader');
-        const fn = loadNativeModule()?.getDisplayMirrorState;
-        return typeof fn === 'function' ? fn() : null;
-      },
-      isUndetectable: () => appState.getUndetectable(),
-      anyWindowVisible: () => appState.isAnyMirrorHideableWindowVisible(),
-      isBusy: () => appState.isScreenshotCaptureInProgress(),
-      hideAll: () => appState.hideWindowsForMirroring(),
-      restore: (session) => appState.restoreWindowsAfterMirroring(session),
-      merge: (earlier, later) => appState.mergeMirroringHides(earlier, later),
-      releaseHeld: () => mirrorShowGate.releaseAll(),
-      onShownAfterMirror: () => appState.sendMirrorNotice('shown-after-mirror'),
-      // Never what keeps the process alive at quit.
-      setInterval: (fn, ms) => {
-        const handle = setInterval(fn, ms);
-        handle.unref?.();
-        return handle;
-      },
-      clearInterval: (handle) => clearInterval(handle as ReturnType<typeof setInterval>),
-      log: (message) => console.log(message),
-    });
-    const watchShow = (win: BrowserWindow) => {
-      mirrorShowGate.install(win);
-      win.on('show', queueMirrorCheck);
-    };
-    BrowserWindow.getAllWindows().forEach(watchShow);
-    app.on('browser-window-created', (_event, win) => watchShow(win));
-    screen.on('display-added', queueMirrorCheck);
-    screen.on('display-removed', queueMirrorCheck);
-    presentationMirrorGuard.sync(appState.getUndetectable());
-  } catch (e) {
-    console.error('[Main] Failed to start the presentation mirror guard:', e);
   }
 
   // Undetectable also covers the process's non-BrowserWindow windows: file
@@ -12818,9 +13061,9 @@ if (process.env.THINKING_MATRIX === '1') {
           // the native-arch gate handler's pattern above).
           const { dialog } = require('electron');
           dialog.showErrorBox(
-            'Natively — display error',
-            'A window keeps crashing while rendering. Please restart Natively. ' +
-            'If this continues, update to the latest version.'
+            brandOrNeutral('Natively — display error'),
+            brandOrNeutral('A window keeps crashing while rendering. Please restart Natively. ' +
+            'If this continues, update to the latest version.')
           );
         } catch { /* dialog best-effort */ }
       }
@@ -13113,6 +13356,9 @@ if (process.env.THINKING_MATRIX === '1') {
     } catch (e) {
       console.error('[Main] Failed to clear screenshot queues on quit:', e);
     }
+    // Frames exist only in memory (volatileImages.ts): zero whatever is left —
+    // optimizer outputs, crops, anything a queue did not own.
+    try { wipeAllVolatileImages(); } catch { /* never block quit */ }
 
     // PHASE-2E: mark this as a clean exit so the next-launch marker doesn't
     // show "previous session crashed". Last write wins — placed at the end

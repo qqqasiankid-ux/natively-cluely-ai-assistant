@@ -93,11 +93,24 @@ export const OFFER_RECHECK_MS = 2_000;
  */
 export const SAME_CALL_GAP_MS = 2 * 60_000;
 
+/** Undetectable mode must not name the app in the offer's text. Lazy + guarded:
+ *  this module is pure for the tests, and settings are unreadable before app ready. */
+function undetectableMode(): boolean {
+    try {
+        // eslint-disable-next-line @typescript-eslint/no-var-requires
+        const { SettingsManager } = require('../SettingsManager') as typeof import('../SettingsManager');
+        return SettingsManager.getInstance().get('isUndetectable') === true;
+    } catch {
+        return false;
+    }
+}
+
 /** The notification's text for an offer (exported for the tests). */
 export function offerNotificationText(body: string, autoStart: boolean, countdownMs: number): { title: string; body: string; action: string } {
-    if (!autoStart) return { title: 'Start Natively?', body, action: 'Start Natively' };
+    const appName = undetectableMode() ? 'Meeting' : 'Vexl';
+    if (!autoStart) return { title: `Start ${appName}?`, body, action: `Start ${appName}` };
     const seconds = Math.max(1, Math.round(countdownMs / 1000));
-    return { title: 'Starting Natively', body: `${body}\nNatively starts in ${seconds} seconds.`, action: 'Start now' };
+    return { title: `Starting ${appName}`, body: `${body}\n${appName} starts in ${seconds} seconds.`, action: 'Start now' };
 }
 
 /**
@@ -477,7 +490,7 @@ export type ReminderAction = 'start' | 'dismiss' | 'late';
 
 /**
  * What a reminder says and which buttons it has. During a Natively meeting
- * there is no "Start Natively?" (App.tsx ignores a start while one runs): a
+ * there is no "Start Vexl?" (App.tsx ignores a start while one runs): a
  * meeting with other people keeps only Running late, as its one button, for
  * the back-to-back case, and one without has nothing to offer and is not
  * shown (null).
@@ -502,7 +515,7 @@ export function reminderContent(input: {
     }
     return {
         title: 'Meeting starting soon',
-        body: input.lastTime ? `"${input.title}" starts in ${input.lead}.\n${input.lastTime}` : `"${input.title}" starts in ${input.lead}. Start Natively?`,
+        body: input.lastTime ? `"${input.title}" starts in ${input.lead}.\n${input.lastTime}` : `"${input.title}" starts in ${input.lead}. Start Vexl?`,
         actions: [{ kind: 'start', text: 'Start Meeting' }, { kind: 'dismiss', text: 'Dismiss' }, ...late],
     };
 }

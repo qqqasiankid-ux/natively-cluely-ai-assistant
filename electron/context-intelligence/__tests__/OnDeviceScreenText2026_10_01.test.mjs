@@ -243,7 +243,9 @@ describe('Direct Assist', () => {
 describe('the screen-reading service says when a result was read under "keep on this device"', () => {
   const { ScreenUnderstandingService } = require(dist('services/screen/ScreenUnderstandingService.js'));
   const { renderDigitsPng } = require(dist('llm/visionTestImage.js'));
-  const png = path.join(process.env.NATIVELY_TEST_USERDATA, 'svc.png');
+  const pngDir = path.join(process.env.NATIVELY_TEST_USERDATA, 'screenshots');
+  fs.mkdirSync(pngDir, { recursive: true });
+  const png = path.join(pngDir, 'svc.png');
   const localRung = { id: 'custom', displayName: 'Local', modelId: 'm', isLocal: true, isConfigured: true, supportsVision: true, scopeAllowsScreenshots: true, hint: 'custom',
     invoke: async () => JSON.stringify({ visibleSummary: SCREEN, extractedText: SCREEN }) };
   let n = 0;

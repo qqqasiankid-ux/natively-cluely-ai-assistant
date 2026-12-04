@@ -31,9 +31,13 @@ const savedEnv = Object.fromEntries(ENV_KEYS.map((k) => [k, process.env[k]]));
 const origFetch = globalThis.fetch;
 
 /** Load a fresh FunnelTelemetry against a fresh user-data directory. */
-function load({ packaged = true, settings, env = {}, state } = {}) {
+function load({ packaged = true, settings, env = {}, state, optIn = true } = {}) {
   const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'funnel-telemetry-'));
-  if (settings) fs.writeFileSync(path.join(userData, 'settings.json'), JSON.stringify(settings));
+  // Remote funnel telemetry is opt-in. Most cases here exercise the pipeline, so
+  // they model an install that opted in; `optIn: false` models one that never
+  // touched the switch.
+  const effectiveSettings = optIn ? { telemetryEnabled: true, ...(settings ?? {}) } : (settings ?? {});
+  if (effectiveSettings) fs.writeFileSync(path.join(userData, 'settings.json'), JSON.stringify(effectiveSettings));
   if (state) fs.writeFileSync(path.join(userData, 'funnel_state.json'), JSON.stringify(state));
   for (const k of ENV_KEYS) delete process.env[k];
   Object.assign(process.env, env);
@@ -114,14 +118,22 @@ describe('FunnelTelemetry', { skip: HAVE_BUILD ? false : 'run `npm run build:ele
     assert.equal(h.state(), null, 'not even the local state file is written');
   });
 
-  test('a packaged build is on, and reports to production', async () => {
-    const h = load({ packaged: true });
+  test('a packaged build with telemetry opted in reports to production', async () => {
+    const h = load({ packaged: true, settings: { telemetryEnabled: true } });
     assert.equal(h.ft.isEnabled(), true);
     assert.equal(h.ft.track('trial_expired'), 'queued');
     await h.ft.tick();
     assert.equal(h.posts[0].url, 'https://api.natively.software/v1/telemetry/funnel');
     assert.deepEqual(h.registrations.map((r) => r.url), ['https://api.natively.software/v1/telemetry/challenge', 'https://api.natively.software/v1/telemetry/register']);
     assert.deepEqual(Object.keys(h.posts[0].headers), ['Content-Type', 'x-install-token'], 'no key and no trial token: this install has neither');
+  });
+
+  test('a packaged build WITHOUT the opt-in sends nothing (zero non-configured traffic)', async () => {
+    const h = load({ packaged: true, optIn: false });
+    assert.equal(h.ft.isEnabled(), false);
+    assert.equal(h.ft.track('trial_expired'), 'disabled');
+    await h.ft.tick();
+    assert.equal(h.posts.length, 0);
   });
 
   test('telemetry turned off in settings: off, in a packaged build too', async () => {
@@ -131,6 +143,11 @@ describe('FunnelTelemetry', { skip: HAVE_BUILD ? false : 'run `npm run build:ele
     assert.equal(h.ft.tagOutgoingUrl(PRO_LINK, 'trial_card').url, PRO_LINK, 'the checkout link is not tagged either');
     await h.ft.tick();
     assert.equal(h.posts.length, 0);
+  });
+
+  test('BYOK-only turns the remote funnel off', () => {
+    const h = load({ packaged: true, settings: { telemetryEnabled: true, byokOnly: true } });
+    assert.equal(h.ft.isEnabled(), false);
   });
 
   test('telemetry explicitly on in settings is on', () => {
@@ -318,11 +335,7 @@ describe('FunnelTelemetry', { skip: HAVE_BUILD ? false : 'run `npm run build:ele
   test('the window-open handler sends https links through that opener, on every window', () => {
     const src = fs.readFileSync(path.join(ROOT, 'electron/main.ts'), 'utf8');
     const a = src.indexOf("app.on('web-contents-created'");
-    // The hook's whole body: since 2026-12-02 the window-open handler and the
-    // will-navigate guard both hand links to one sendLinkOutside below them.
-    const block = src.slice(a, src.indexOf("app.on('browser-window-created'", a));
-    assert.match(block, /setWindowOpenHandler\(\(\{ url \}\) => \{\s*sendLinkOutside\(url, 'window\.open'\);\s*return \{ action: 'deny' \};/);
-    assert.match(block, /event\.preventDefault\(\);\s*sendLinkOutside\(url, 'navigation'\);/);
+    const block = src.slice(a, src.indexOf("return { action: 'deny' };", a));
     assert.match(block, /if \(shouldOpenExternally\(url\)\) \{/);
     assert.match(block, /funnelTelemetry\.openOutgoing\(url, 'other', open\)/);
     assert.match(block, /const open = \(target: string\) => shell\.openExternal\(target\);/);
@@ -345,7 +358,7 @@ describe('FunnelTelemetry', { skip: HAVE_BUILD ? false : 'run `npm run build:ele
     const onDisk = fs.readFileSync(path.join(h.userData, 'funnel_queue.json'), 'utf8');
     assert.ok(!onDisk.includes(KEY) && !onDisk.includes(TOKEN), 'credentials are never written to the queue file');
     await h.ft.tick();
-    assert.deepEqual(h.posts[0].headers, { 'Content-Type': 'application/json', 'x-trial-token': TOKEN, 'x-natively-key': KEY, 'x-install-token': 'fit1.token1.sig' });
+    assert.deepEqual(h.posts[0].headers, { 'Content-Type': 'application/json', 'x-trial-token': TOKEN, 'x-app-key': KEY, 'x-install-token': 'fit1.token1.sig' });
     for (const r of h.registrations) assert.deepEqual(r.headers, { 'Content-Type': 'application/json' }, 'registering sends no key, no trial token and no device id');
   });
 

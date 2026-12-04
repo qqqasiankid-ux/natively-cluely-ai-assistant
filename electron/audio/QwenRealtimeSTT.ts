@@ -3,11 +3,14 @@ import { EventEmitter } from 'events';
 import WebSocket from 'ws';
 import { RECOGNITION_LANGUAGES } from '../config/languages';
 import { RealtimeSilenceTail } from './realtimeSilenceTail';
+import { backoffDelayMs } from '../utils/retry';
 
 const URL = 'wss://dashscope.aliyuncs.com/api-ws/v1/realtime?model=qwen3-asr-flash-realtime';
 const OUTPUT_RATE = 16_000;
 const MAX_BUFFER_MS = 2_000;
 const RECONNECT_COOLDOWN_MS = 30_000;
+/** Cooldown rounds (each a fresh burst of retries) before the endpoint is declared down. */
+const MAX_COOLDOWN_REVIVES = 2;
 const SUPPORTED_LANGUAGES = new Set([
     'zh', 'yue', 'en', 'ja', 'de', 'ko', 'ru', 'fr', 'pt', 'ar', 'it', 'es',
     'hi', 'id', 'th', 'tr', 'uk', 'vi', 'cs', 'da', 'fil', 'fi', 'is', 'ms',
@@ -54,6 +57,7 @@ export class QwenRealtimeSTT extends EventEmitter {
     private queued: Buffer[] = [];
     private queuedBytes = 0;
     private reconnectAttempts = 0;
+    private cooldownRevives = 0;
     private readyAt = 0;
     private reconnectTimer: NodeJS.Timeout | null = null;
     private sequence = 0;
@@ -88,6 +92,7 @@ export class QwenRealtimeSTT extends EventEmitter {
         this.active = true;
         this.terminalFailure = false;
         this.reconnectAttempts = 0;
+        this.cooldownRevives = 0;
         this.readyAt = 0;
         this.connect();
     }
@@ -236,18 +241,27 @@ export class QwenRealtimeSTT extends EventEmitter {
             if (!this.active || this.terminalFailure) return;
             if (this.readyAt && Date.now() - this.readyAt > 30_000) {
                 this.reconnectAttempts = 0;
+                this.cooldownRevives = 0;
             }
             this.readyAt = 0;
             if (++this.reconnectAttempts > 5) {
+                if (this.cooldownRevives >= MAX_COOLDOWN_REVIVES) {
+                    // Latch off like the other streaming providers: terminal lets
+                    // sttFailover move on; start() re-arms.
+                    this.terminalFailure = true;
+                    this.emit('error', Object.assign(new Error('Qwen ASR connection failed after retries'), { terminal: true }));
+                    return;
+                }
+                this.cooldownRevives++;
                 this.reconnectTimer = setTimeout(() => {
                     this.reconnectTimer = null;
                     this.reconnectAttempts = 0;
                     this.connect();
-                }, RECONNECT_COOLDOWN_MS);
+                }, backoffDelayMs(0, RECONNECT_COOLDOWN_MS, RECONNECT_COOLDOWN_MS));
                 this.emit('error', new Error('Qwen ASR connection failed after retries'));
                 return;
             }
-            const delay = Math.min(1_000 * 2 ** (this.reconnectAttempts - 1), 10_000);
+            const delay = backoffDelayMs(this.reconnectAttempts - 1, 1_000, 10_000);
             this.reconnectTimer = setTimeout(() => {
                 this.reconnectTimer = null;
                 this.connect();

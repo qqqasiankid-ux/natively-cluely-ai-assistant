@@ -18,9 +18,11 @@ const savedEnv = Object.fromEntries(ENV_KEYS.map((k) => [k, process.env[k]]));
 const origFetch = globalThis.fetch;
 
 /** Load a fresh FunnelTelemetry against a fresh user-data directory. */
-function load({ packaged = true, settings, env = {}, state } = {}) {
+function load({ packaged = true, settings, env = {}, state, optIn = true } = {}) {
   const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'funnel-repairs-'));
-  if (settings) fs.writeFileSync(path.join(userData, 'settings.json'), JSON.stringify(settings));
+  // Remote funnel telemetry is opt-in; these cases model an install that opted in.
+  const effectiveSettings = optIn ? { telemetryEnabled: true, ...(settings ?? {}) } : (settings ?? {});
+  if (optIn || settings) fs.writeFileSync(path.join(userData, 'settings.json'), JSON.stringify(effectiveSettings));
   if (state) fs.writeFileSync(path.join(userData, 'funnel_state.json'), JSON.stringify(state));
   for (const k of ENV_KEYS) delete process.env[k];
   Object.assign(process.env, env);

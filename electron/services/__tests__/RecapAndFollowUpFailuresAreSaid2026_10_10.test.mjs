@@ -224,6 +224,10 @@ describe('the overlay takes an empty bubble away when nothing came back', () => 
   // its token batch, so they opened a new row under the failure line.
   test('main sends the words that came before a failure first', () => {
     const main = read('electron/main.ts');
-    assert.match(main, /this\.intelligenceManager\.on\('error', \(error: Error, mode: string\) => \{[\s\S]{0,420}flushBatchesBeforeFinal\(\)\s*const win = answerWindow\(\)\s*this\.sendToWindow\(win, 'intelligence-error'/);
+    // The window holds the exam-mode mirror/notify block (~835 chars) that now sits ahead of the flush.
+    assert.match(main, /this\.intelligenceManager\.on\('error', \(error: Error, mode: string\) => \{[\s\S]{0,1000}flushBatchesBeforeFinal\(\)\s*const win = answerWindow\(\)\s*this\.sendToWindow\(win, 'intelligence-error'/);
+    // ...and nothing in that block may send the failure before the flush.
+    const handler = main.slice(main.indexOf("this.intelligenceManager.on('error'"));
+    assert.ok(!handler.slice(0, handler.indexOf('flushBatchesBeforeFinal()')).includes("'intelligence-error'"), 'the failure is sent after the flush, never before');
   });
 });

@@ -53,6 +53,18 @@ describe('GeminiEmbeddingProvider — key rotation', () => {
     assert.deepEqual([...new Set(log)].sort(), ['k1', 'k2']);
   });
 
+  test('each network attempt has a timeout AbortSignal', async () => {
+    let signal;
+    global.fetch = async (url, init) => {
+      signal = init.signal;
+      return { ok: true, status: 200, statusText: 'OK', json: async () => ({ embedding: { values: fakeVector() } }) };
+    };
+    const p = new GeminiEmbeddingProvider('k1', 'gemini-embedding-2', DIMS);
+    await p.embed('x');
+    assert.ok(signal instanceof AbortSignal, 'fetch receives an AbortSignal');
+    assert.equal(signal.aborted, false, 'timeout has not fired for a fast success');
+  });
+
   test('429 on one key rotates to the next healthy key within the same call', async () => {
     const log = [];
     global.fetch = stubFetch({ k1: '429', k2: 'ok' }, log);

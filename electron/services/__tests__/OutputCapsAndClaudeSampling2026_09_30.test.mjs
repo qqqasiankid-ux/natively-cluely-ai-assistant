@@ -68,20 +68,20 @@ describe('which Claude models take temperature', () => {
 describe('output caps', () => {
   const h = Object.create(LLMHelper.prototype);
 
-  test('DeepSeek: its real 393,216 held to the shared 65,536 ceiling', () => {
-    assert.equal(h.getDeepseekMaxOutput('deepseek-flash'), 65536);
+  test('DeepSeek: its real 393,216 held to the shared 16,384 ceiling', () => {
+    assert.equal(h.getDeepseekMaxOutput('deepseek-flash'), 16384);
   });
 
   test('Claude 5 families were at 8192 for want of a table entry; now the ceiling', () => {
     for (const id of ['claude-opus-5', 'claude-opus-5-5', 'claude-sonnet-5-5', 'claude-fable-5-1']) {
-      assert.equal(h.getClaudeMaxOutput(id), 65536, id);
+      assert.equal(h.getClaudeMaxOutput(id), 16384, id);
     }
-    assert.equal(h.getClaudeMaxOutput('claude-opus-4-8'), 65536, 'real 128K, held to the ceiling');
+    assert.equal(h.getClaudeMaxOutput('claude-opus-4-8'), 16384, 'real 128K, held to the ceiling');
   });
 
-  test('models whose own limit is below the ceiling keep it', () => {
-    assert.equal(h.getClaudeMaxOutput('claude-haiku-4-5'), 64000);
-    assert.equal(h.getClaudeMaxOutput('claude-opus-4-1'), 32000);
+  test('models whose own limit is below the ceiling keep it; the shared ceiling holds the rest', () => {
+    assert.equal(h.getClaudeMaxOutput('claude-haiku-4-5'), 16384, 'real 64K, held to the ceiling');
+    assert.equal(h.getClaudeMaxOutput('claude-opus-4-1'), 16384, 'real 32K, held to the ceiling');
     assert.equal(h.getClaudeMaxOutput('claude-3-5-sonnet-20241022'), 8192);
     assert.equal(h.getClaudeMaxOutput('some-unknown-claude-proxy'), 8192, 'unknown stays conservative');
   });
@@ -128,10 +128,10 @@ describe('native streamWithClaude on the wire', () => {
     return bodies[bodies.length - 1];
   }
 
-  test('Opus 5: no temperature, the 65,536 cap, thinking off', async () => {
+  test('Opus 5: no temperature, the 16,384 cap, thinking off', async () => {
     const b = await send('claude-opus-5');
     assert.equal(b.temperature, undefined);
-    assert.equal(b.max_tokens, 65536);
+    assert.equal(b.max_tokens, 16384);
     assert.deepEqual(b.thinking, { type: 'disabled' });
   });
 
@@ -142,6 +142,6 @@ describe('native streamWithClaude on the wire', () => {
   test('Sonnet 4.6 still gets the low interactive temperature', async () => {
     const b = await send('claude-sonnet-4-6');
     assert.equal(b.temperature, 0.2);
-    assert.equal(b.max_tokens, 64000);
+    assert.equal(b.max_tokens, 16384, 'real 64K, held to the shared ceiling');
   });
 });

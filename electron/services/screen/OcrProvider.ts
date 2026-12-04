@@ -16,11 +16,10 @@
 // Supports: macOS Apple Vision, Windows OCR, RapidOCR, Tesseract.js
 
 import { createRequire } from 'node:module';
-import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import sharp from 'sharp';
-import { v4 as uuidv4 } from 'uuid';
+import { zeroBuffer } from '../secureWipe';
+import { readImageBytes } from './volatileImages';
 
 export interface OcrLine {
   text: string;
@@ -112,33 +111,27 @@ function getTesseractAssetPaths(): { workerPath: string; corePath: string } {
   return { workerPath, corePath };
 }
 
-async function prepareImageForOcr(imagePath: string, maxDimension = 1600): Promise<{ path: string; cleanup?: () => Promise<void> }> {
-  const metadata = await sharp(imagePath).metadata();
+/**
+ * The image Tesseract reads, as bytes: the caller's own (downscaled copy when
+ * large). Nothing is written to disk — not a temp PNG, not a partial one — and
+ * `cleanup()` zeroes every buffer this made.
+ */
+async function prepareImageForOcr(source: Buffer, maxDimension = 1600): Promise<{ image: Buffer; cleanup: () => void }> {
+  const metadata = await sharp(source).metadata();
   const width = metadata.width || 0;
   const height = metadata.height || 0;
 
   if (width <= maxDimension && height <= maxDimension) {
-    return { path: imagePath };
+    return { image: source, cleanup: () => {} }; // caller owns `source`
   }
 
-  const tempPath = path.join(os.tmpdir(), `natively-ocr-${uuidv4()}.png`);
-  await sharp(imagePath)
+  const resized = await sharp(source)
     .resize({ width: maxDimension, height: maxDimension, fit: 'inside', withoutEnlargement: true })
     .grayscale()
     .normalize()
     .png({ compressionLevel: 6 })
-    .toFile(tempPath);
-
-  return {
-    path: tempPath,
-    cleanup: async () => {
-      try {
-        await fs.promises.unlink(tempPath);
-      } catch {
-        // Best-effort cleanup
-      }
-    },
-  };
+    .toBuffer();
+  return { image: resized, cleanup: () => zeroBuffer(resized) };
 }
 
 // Tesseract OCR adapter — primary fallback
@@ -152,15 +145,24 @@ export class TesseractOcrAdapter implements OcrProviderAdapter {
   }
 
   async recognize(imagePath: string, options?: OcrOptions): Promise<OcrResult> {
+    const bytes = await readImageBytes(imagePath);
+    try {
+      return await this.recognizeBuffer(bytes, options);
+    } finally {
+      zeroBuffer(bytes);
+    }
+  }
+
+  async recognizeBuffer(buffer: Buffer, options?: OcrOptions): Promise<OcrResult> {
     const startTime = Date.now();
-    const prepared = await prepareImageForOcr(imagePath, options?.maxDimension);
+    const prepared = await prepareImageForOcr(buffer, options?.maxDimension);
 
     try {
       const Tesseract = await import('tesseract.js');
       const assetPaths = getTesseractAssetPaths();
 
       const result = await Tesseract.recognize(
-        prepared.path,
+        prepared.image,
         options?.languages?.[0] || 'eng',
         {
           ...assetPaths,
@@ -189,22 +191,7 @@ export class TesseractOcrAdapter implements OcrProviderAdapter {
       console.error('[TesseractOCR] recognition failed:', error?.message || error);
       throw new Error(`Tesseract OCR failed: ${error?.message || 'unknown error'}`);
     } finally {
-      await prepared.cleanup?.();
-    }
-  }
-
-  async recognizeBuffer(buffer: Buffer, options?: OcrOptions): Promise<OcrResult> {
-    const tempPath = path.join(os.tmpdir(), `ocr-${uuidv4()}.png`);
-    await fs.promises.writeFile(tempPath, buffer);
-
-    try {
-      return await this.recognize(tempPath, options);
-    } finally {
-      try {
-        await fs.promises.unlink(tempPath);
-      } catch {
-        // Best-effort cleanup
-      }
+      prepared.cleanup();
     }
   }
 }

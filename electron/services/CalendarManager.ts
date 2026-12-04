@@ -205,7 +205,7 @@ class CalendarConnectError extends Error { }
 
 /**
  * The reason given for a failed exchange, on the loopback callback page and in
- * Settings. Only sentences written for people reach either: Natively's own, or
+ * Settings. Only sentences written for people reach either: Vexl's own, or
  * Google's. Anything else ("fetch failed", "invalid_client … (HTTP 400)")
  * stays in the log.
  */
@@ -220,7 +220,7 @@ function oauthCallbackErrorReason(err: unknown): string {
         return err.description?.slice(0, 300) || 'Google couldn’t finish the sign-in. Try again in a minute.';
     }
     // No answer from Google at all: offline, or the request timed out.
-    return 'Natively couldn’t finish signing in. Check your connection and try again.';
+    return 'Vexl couldn’t finish signing in. Check your connection and try again.';
 }
 
 /** POSTs a form to Google's token endpoint and returns the JSON body, or throws TokenEndpointError. */
@@ -456,7 +456,7 @@ export class CalendarManager extends EventEmitter {
             // only, no identity means "Connected as User".
             const granted = typeof data.scope === 'string' ? data.scope.split(' ') : null;
             if (granted && !granted.some((scope: string) => ACCEPTED_EVENT_SCOPES.has(scope))) {
-                throw new CalendarConnectError('Natively needs access to your calendar events. Connect again and allow it.');
+                throw new CalendarConnectError('Vexl needs access to your calendar events. Connect again and allow it.');
             }
             this.handleTokenResponse(data);
         } catch (error) {
@@ -601,7 +601,7 @@ export class CalendarManager extends EventEmitter {
     private reminderTimeouts = new Map<string, NodeJS.Timeout>();
     /** The platform init() was given: how a notification's close is read. */
     private platform: NodeJS.Platform = process.platform;
-    // Injected by main.ts (Undetectable or a disguise; a Natively meeting
+    // Injected by main.ts (Undetectable or a disguise; a Vexl meeting
     // running). Asked when a reminder fires.
     private notificationSuppressed: () => boolean = () => false;
     private meetingActive: () => boolean = () => false;
@@ -771,7 +771,7 @@ export class CalendarManager extends EventEmitter {
     private showNotification(event: CalendarEvent, leadMinutes: number = 2) {
         // A system notification is its own OS window (and it chimes), outside
         // the content protection Undetectable mode relies on, so it would show
-        // in a screen share, and it says "Natively" under a disguise. The
+        // in a screen share, and it says "Vexl" under a disguise. The
         // launcher's calendar card still counts down.
         if (this.notificationSuppressed()) {
             console.log('[CalendarManager] Reminder skipped: Undetectable or a disguise is on');
@@ -794,7 +794,7 @@ export class CalendarManager extends EventEmitter {
         try { lead = require('./meetingDetection/meetingOffer').reminderLeadText(leadMinutes); } catch { /* the plain wording above */ }
         let meetingActive = false;
         try { meetingActive = this.meetingActive() === true; } catch { meetingActive = false; }
-        // During a Natively meeting there is no Start (it would do nothing):
+        // During a Vexl meeting there is no Start (it would do nothing):
         // only Running late, and nothing at all for a meeting with no one else.
         // "Running late" drafts a note for the people on it in the launcher,
         // for the user to send (services/assist; never sent here).
@@ -806,7 +806,7 @@ export class CalendarManager extends EventEmitter {
             meetingActive,
         }) as { title: string; body: string; actions: Array<{ kind: 'start' | 'dismiss' | 'late'; text: string }> } | null;
         if (!content) {
-            console.log('[CalendarManager] Reminder skipped: a Natively meeting is running');
+            console.log('[CalendarManager] Reminder skipped: a Vexl meeting is running');
             return;
         }
         const key: string = reminderKey(event);
@@ -1331,7 +1331,7 @@ export class CalendarManager extends EventEmitter {
             console.error(`[CalendarManager] ${id} connect failed:`, error?.cause ?? error?.message ?? error);
             // Only sentences written for people reach Settings.
             if (error instanceof CalendarSourceError || error instanceof CalendarConnectError) return error.message;
-            return 'Natively couldn’t connect this calendar. Try again in a minute.';
+            return 'Vexl couldn’t connect this calendar. Try again in a minute.';
         }
     }
 

@@ -8,6 +8,7 @@ import { RECOGNITION_LANGUAGES } from '../config/languages';
 import { streamingStttWsOptions } from './dnsHelpers';
 import { RealtimeSilenceTail } from './realtimeSilenceTail';
 import { ELEVENLABS_RT_MODEL } from './sttModelCatalog';
+import { jitterMs } from '../utils/retry';
 
 const ELEVENLABS_WS_URL = 'wss://api.elevenlabs.io/v1/speech-to-text/realtime';
 // Cap reconnect attempts so a flapping network can't drive an indefinite WS
@@ -525,11 +526,12 @@ export class ElevenLabsStreamingSTT extends EventEmitter {
             // shouldReconnect=true so a user-triggered restart still works.
             // Mirrors the auth_error pattern at line ~317.
             this.shouldReconnect = false;
-            this.emit('error', new Error('ElevenLabsStreamingSTT: max reconnect attempts exceeded'));
+            // terminal: main shows "failed" (and sttFailover can move on) instead of "reconnecting" over a dead socket.
+            this.emit('error', Object.assign(new Error('ElevenLabsStreamingSTT: max reconnect attempts exceeded'), { terminal: true }));
             return;
         }
 
-        const delay = Math.min(1000 * Math.pow(2, this.reconnectAttempts), 30000);
+        const delay = jitterMs(Math.min(1000 * Math.pow(2, this.reconnectAttempts), 30000));
         this.reconnectAttempts++;
 
         console.log(`[ElevenLabsStreaming] Reconnecting in ${delay}ms (attempt ${this.reconnectAttempts}/${RECONNECT_MAX_ATTEMPTS})...`);

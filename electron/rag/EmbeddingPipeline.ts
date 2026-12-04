@@ -12,9 +12,12 @@ import { embeddingConfigChanged } from './embeddingConfigIdentity';
 import { describeEmbeddingProvider, type EmbeddingProviderDescription } from './embeddingStatus';
 import { IEmbeddingProvider } from './providers/IEmbeddingProvider';
 import { LocalEmbeddingProvider } from './providers/LocalEmbeddingProvider';
+import { backoffDelayMs } from '../utils/retry';
 
 const MAX_RETRIES = 3;
 const RETRY_DELAY_BASE_MS = 2000;
+/** The old 2 s * 2^n schedule peaked at 8 s (retry_count <= 2); jitter stays inside that ceiling. */
+const RETRY_DELAY_MAX_MS = 8000;
 // BUG-5: Maximum time to wait for a single embed() call.
 // A frozen API (network partition / provider hang) would otherwise lock isProcessing=true
 // forever, silently stalling the entire pipeline until app restart.
@@ -944,7 +947,7 @@ export class EmbeddingPipeline {
                             WHERE id = ?
                         `).run(Math.min(newRetryCount, MAX_RETRIES), error.message, pending.id);
                         if (newRetryCount < MAX_RETRIES && !useFallback) {
-                            await this.delay(RETRY_DELAY_BASE_MS * Math.pow(2, Math.max(0, pending.retry_count)));
+                            await this.delay(backoffDelayMs(pending.retry_count, RETRY_DELAY_BASE_MS, RETRY_DELAY_MAX_MS));
                         }
                     } else if (!useFallback && (newRetryCount >= MAX_RETRIES || error?.permanentAuthFailure) && this.fallbackProvider) {
                         // Primary provider exhausted, or failed with an auth/account error
@@ -958,10 +961,10 @@ export class EmbeddingPipeline {
                             WHERE id = ?
                         `).run(error.message, pending.id);
 
-                        // Exponential backoff (skip for fallback items already reset)
-                        if (!useFallback) {
-                            const delay = RETRY_DELAY_BASE_MS * Math.pow(2, pending.retry_count);
-                            await this.delay(delay);
+                        // Jittered exponential backoff (skip for fallback items already reset, and
+                        // after the last attempt: there is nothing left to wait for).
+                        if (!useFallback && newRetryCount < MAX_RETRIES) {
+                            await this.delay(backoffDelayMs(pending.retry_count, RETRY_DELAY_BASE_MS, RETRY_DELAY_MAX_MS));
                         }
                     }
                 }

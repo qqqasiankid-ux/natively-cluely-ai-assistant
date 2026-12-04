@@ -1,6 +1,22 @@
 import { spawn } from 'child_process';
 import { resolveOllamaExecutable } from '../services/ollamaExecutable';
 import { DatabaseManager } from '../db/DatabaseManager';
+import { idleWatchdog } from '../audio/whisper/parakeet/downloadFiles';
+
+/**
+ * Silence for this long ends a pull. Not a cap on the pull: `ollama pull` is
+ * resumable and a slow link legitimately needs longer than any fixed total.
+ * Generous because Ollama is quiet while it verifies a layer's sha256.
+ */
+const PULL_IDLE_TIMEOUT_MS = 120_000;
+
+/** The pull went silent for the idle window. Partial layers stay on disk; the next pull resumes. */
+export class OllamaPullStalledError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'OllamaPullStalledError';
+  }
+}
 
 export class OllamaBootstrap {
   private baseUrl: string;
@@ -83,7 +99,9 @@ export class OllamaBootstrap {
    */
   async isModelPulled(model: string): Promise<boolean> {
     try {
-      const res = await fetch(`${this.baseUrl}/api/tags`);
+      // Bounded: a stuck Ollama daemon must not hang model checks indefinitely.
+      const res = await fetch(`${this.baseUrl}/api/tags`, { signal: AbortSignal.timeout(2_000) });
+      if (!res.ok) return false;
       const data = await res.json();
       return data.models?.some((m: any) => m.name.startsWith(model)) ?? false;
     } catch {
@@ -99,20 +117,11 @@ export class OllamaBootstrap {
     onProgress: (status: string, percent: number) => void,
     signal?: AbortSignal
   ): Promise<void> {
-    // FIX (P1-3): Wrap with a hard timeout so a stalled Ollama HTTP stream
-    // doesn't hang the caller indefinitely.
-    const timeoutController = new AbortController();
-    const timeoutId = setTimeout(() => timeoutController.abort(), 10 * 60 * 1000); // 10 min
-
-    // Merge external signal with our timeout signal
-    const effectiveSignal = (() => {
-      if (!signal) return timeoutController.signal;
-      const merged = new AbortController();
-      const abort = () => merged.abort();
-      signal.addEventListener('abort', abort, { once: true });
-      timeoutController.signal.addEventListener('abort', abort, { once: true });
-      return merged.signal;
-    })();
+    // A stalled Ollama HTTP stream must not hang the caller, but a slow pull
+    // that keeps reporting must not be cut off either: idle timeout, re-armed
+    // by every chunk, instead of a wall-clock cap.
+    const idle = idleWatchdog(PULL_IDLE_TIMEOUT_MS);
+    const effectiveSignal = signal ? AbortSignal.any([signal, idle.signal]) : idle.signal;
 
     try {
       const res = await fetch(`${this.baseUrl}/api/pull`, {
@@ -131,6 +140,7 @@ export class OllamaBootstrap {
         while (true) {
           const { done, value } = await reader.read();
           if (done) break;
+          idle.touch();
 
           const lines = decoder.decode(value).split('\n').filter(Boolean);
 
@@ -153,8 +163,11 @@ export class OllamaBootstrap {
         // the underlying connection from being held open indefinitely.
         reader.cancel().catch(() => { /* ignore cancel errors */ });
       }
+    } catch (e) {
+      if (idle.signal.aborted && !signal?.aborted) throw new OllamaPullStalledError(`Ollama pull stalled: ${(idle.signal.reason as Error)?.message ?? 'no data'}`);
+      throw e;
     } finally {
-      clearTimeout(timeoutId);
+      idle.stop();
     }
   }
 

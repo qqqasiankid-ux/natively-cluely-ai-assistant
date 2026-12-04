@@ -107,7 +107,7 @@ Laya facts. Verify each against the installed package source; do not trust this 
 
 ## 2. Hard rules (non-negotiable)
 
-1. **No user data, ever.** Natively is local-first. Do not add any path that sends, stores
+1. **No user data, ever.** Vexl is local-first. Do not add any path that sends, stores
    or logs real user transcripts for training. Telemetry stays length-and-reason only.
    The hosted tier must not persist candidate text, and must not log it at info level or
    above.

@@ -139,6 +139,58 @@ test('start/stop drive the injectable scheduler; ticks honour event-time state',
   assert.equal(loop.running, false);
 });
 
+test('z-order: a window that is already always-on-top is not re-asserted', () => {
+  const calls = [];
+  const w = fakeWindow({
+    isAlwaysOnTop: () => true,
+    setAlwaysOnTop: (...args) => calls.push(args),
+  });
+  const loop = createStealthProtectionLoop({
+    isUndetectable: () => true,
+    getWindows: windows([w]),
+  });
+  loop.applyOnce();
+  loop.applyOnce();
+  assert.deepEqual(calls, []);
+  assert.deepEqual(w.protectedWith, [true, true]);
+});
+
+test('z-order: a window that was never always-on-top is not promoted', () => {
+  const calls = [];
+  const w = fakeWindow({
+    isAlwaysOnTop: () => false,
+    setAlwaysOnTop: (...args) => calls.push(args),
+  });
+  const loop = createStealthProtectionLoop({
+    isUndetectable: () => true,
+    getWindows: windows([w]),
+  });
+  loop.applyOnce();
+  loop.applyOnce();
+  assert.deepEqual(calls, []);
+});
+
+test('z-order: a demoted always-on-top window is restored once, then the next tick backs off', () => {
+  let onTop = true;
+  const calls = [];
+  const w = fakeWindow({
+    isAlwaysOnTop: () => onTop,
+    setAlwaysOnTop: (...args) => {
+      calls.push(args);
+    },
+  });
+  const loop = createStealthProtectionLoop({
+    isUndetectable: () => true,
+    getWindows: windows([w]),
+    intervalMs: 500,
+  });
+  loop.applyOnce();
+  onTop = false;
+  loop.applyOnce();
+  loop.applyOnce();
+  assert.deepEqual(calls, [[true, 'floating']]);
+});
+
 test('a throwing state reader or tick never propagates', () => {
   let tick = null;
   const loop = createStealthProtectionLoop({
@@ -157,4 +209,33 @@ test('a throwing state reader or tick never propagates', () => {
     tick();
   });
   loop.stop();
+});
+
+test('the default scheduler re-arms itself with a jittered timeout and stop clears it', () => {
+  const realSetTimeout = globalThis.setTimeout;
+  const realClearTimeout = globalThis.clearTimeout;
+  const realRandom = Math.random;
+  const timers = [];
+  globalThis.setTimeout = (fn, ms) => {
+    const timer = { fn, ms, cleared: false, unref() { return this; } };
+    timers.push(timer);
+    return timer;
+  };
+  globalThis.clearTimeout = (timer) => { timer.cleared = true; };
+  Math.random = () => 0;
+  try {
+    const loop = createStealthProtectionLoop({ isUndetectable: () => true, getWindows: windows([]) });
+    loop.start();
+    assert.equal(timers.length, 1);
+    assert.equal(timers[0].ms, 400);
+    timers[0].fn();
+    assert.equal(timers.length, 2);
+    assert.equal(timers[1].ms, 400);
+    loop.stop();
+    assert.equal(timers[1].cleared, true);
+  } finally {
+    globalThis.setTimeout = realSetTimeout;
+    globalThis.clearTimeout = realClearTimeout;
+    Math.random = realRandom;
+  }
 });

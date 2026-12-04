@@ -11,6 +11,7 @@ import { Collapse, SETTINGS_FIELD_LABEL, SETTINGS_INPUT, SettingsNotice, Setting
 import type { ConnectorsApi, FolderOption, WebhookEndpointInfo, WebhookEvent } from '../../../types/connectors';
 import { BusyIcon, CopyField, FlashNotice, flashOf, type Flash } from './common';
 import { ActionArea, ConnectPill, DeliveryLine, DetailSection, FOLD, FolderSelect, GlassPill, ListCard, folderName } from './parts';
+import { brandOrNeutral } from '../../../lib/brandLabel.ts';
 
 const capi = (): ConnectorsApi | undefined => window.electronAPI?.connectors;
 
@@ -167,7 +168,7 @@ export const WebhooksPanel: React.FC<{ kind: 'webhook' | 'zapier'; endpoints: We
         <>
             {!available && (
                 <SettingsNotice tone={tones.warn} icon={<AlertCircle size={14} />}>
-                    {t('This part of Natively is still starting. Reopen Settings in a moment.')}
+                    {t('This part of ' + brandOrNeutral('Natively') + ' is still starting. Reopen Settings in a moment.')}
                 </SettingsNotice>
             )}
             <ActionArea
@@ -221,7 +222,7 @@ export const WebhooksPanel: React.FC<{ kind: 'webhook' | 'zapier'; endpoints: We
                     title={zapier ? 'Your Zaps' : 'Endpoints'}
                     subtitle={zapier
                         ? t('Each Zap gets a meeting’s notes, summary and action items as soon as they are ready.')
-                        : t('Each address gets a signed request with the meeting’s notes. Requests go out from this computer while Natively is open.')}
+                        : t('Each address gets a signed request with the meeting’s notes. Requests go out from this computer while ' + brandOrNeutral('Natively') + ' is open.')}
                 >
                     <ListCard>
                         {mine.map((e) => <EndpointRow key={e.id} endpoint={e} folders={folders} onChanged={onChanged} />)}

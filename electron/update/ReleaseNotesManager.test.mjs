@@ -49,6 +49,21 @@ test('release notes lookup tries both tag spellings (V2.8.8 is published with a 
   assert.deepEqual(manager.buildReleaseUrls('latest'), [`${base}/latest`]);
 });
 
+test('undetectable mode refuses the release-notes request before the network', async () => {
+  const manager = ReleaseNotesManager.getInstance();
+  const original = manager.makeRequest;
+  let called = false;
+  manager.makeRequest = async () => { called = true; return null; };
+  manager.isUndetectable = true;
+  try {
+    assert.equal(await manager.fetchReleaseNotes('latest', true), null);
+    assert.equal(called, false);
+  } finally {
+    manager.isUndetectable = false;
+    manager.makeRequest = original;
+  }
+});
+
 test('release notes parser ignores HTML comments, including "- " lines inside them', () => {
   const parsed = parse(`
 ## Summary

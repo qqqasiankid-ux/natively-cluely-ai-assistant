@@ -42,11 +42,13 @@ describe('optional-chain short-circuit semantics', () => {
   test('BREAKING the chain into a temp variable DOES throw (the refactor to avoid)', () => {
     assert.throws(() => {
       const f = api?.missing;
+      // eslint-disable-next-line no-unsafe-optional-chaining -- this IS the broken shape the test asserts throws
       (f?.()).then(() => {}).catch(() => {});
     }, TypeError, 'this is the shape that would actually crash the settings tree');
   });
 
   test('a PRESENT method still resolves normally', async () => {
+    // eslint-disable-next-line no-unsafe-optional-chaining -- api is defined in this test; the shape is the thing under test
     const r = await api?.present?.().then((v) => v.ok).catch(() => false);
     assert.equal(r, true);
   });

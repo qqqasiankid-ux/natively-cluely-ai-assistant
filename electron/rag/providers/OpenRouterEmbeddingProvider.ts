@@ -2,6 +2,15 @@ import { describeProbeError } from './probeError';
 import { IEmbeddingProvider } from './IEmbeddingProvider';
 import { embeddingSpaceKey } from '../embeddingSpace';
 
+function undetectableMode(): boolean {
+  try {
+    const { SettingsManager } = require('../../services/SettingsManager') as typeof import('../../services/SettingsManager');
+    return SettingsManager.getInstance().get('isUndetectable') === true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * OpenRouter embeddings — one key, many vendors' embedding models.
  *
@@ -53,8 +62,10 @@ export class OpenRouterEmbeddingProvider implements IEmbeddingProvider {
       Authorization: `Bearer ${this.apiKey}`,
       // OpenRouter attributes usage per app via these. Harmless elsewhere, and it
       // makes Natively's traffic identifiable on the user's own dashboard.
-      'HTTP-Referer': 'https://natively.software',
-      'X-Title': 'Natively',
+      ...(undetectableMode() ? {} : {
+        'HTTP-Referer': 'https://natively.software',
+        'X-Title': 'Natively',
+      }),
     };
   }
 

@@ -13,7 +13,8 @@
  * holds, from which the server works out the trial and the account.
  *
  * WHEN IT IS OFF
- *   - The user turned telemetry off (settings `telemetryEnabled: false`).
+ *   - The user has not opted in (remote funnel defaults OFF since the
+ *     privacy hardening pass: only `telemetryEnabled === true` sends).
  *   - The build is not packaged. A development or agent launch must never
  *     report to production: `dev:agent` starts on fresh user data every time,
  *     and each launch would read as a new install. Set NATIVELY_FUNNEL_ENDPOINT
@@ -31,7 +32,6 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
-import type { LastCheckout } from '../../src/types/lastCheckout';
 import { createFunnelClient, type FunnelClient, type FunnelTrackResult } from '../../src/lib/funnel/funnelClient.mjs';
 import {
     normalizeFunnelState, isFirstRun, localDay, daysSince, minutesSince, type FunnelState,
@@ -91,17 +91,6 @@ interface StoredState extends FunnelState {
     failuresReported: string[];
     /** The last run whose end was reported (app_run_ended), as runEnd.mjs keys it. */
     runEndReported: string;
-    /** The last checkout link opened while Usage statistics was on (enums and a yes/no), for the purchase survey. */
-    lastCheckout: LastCheckout | null;
-}
-
-/** A stored last checkout, or null for anything that is not exactly one. */
-function normalizeLastCheckout(raw: any): LastCheckout | null {
-    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
-    if (typeof raw.at !== 'number' || !Number.isFinite(raw.at) || raw.at <= 0) return null;
-    if (raw.product !== null && typeof raw.product !== 'string') return null;
-    if (typeof raw.surface !== 'string' || typeof raw.paidAtCheckout !== 'boolean') return null;
-    return { at: raw.at, product: raw.product === null ? null : raw.product.slice(0, 40), surface: raw.surface.slice(0, 40), paidAtCheckout: raw.paidAtCheckout };
 }
 
 export class FunnelTelemetry {
@@ -149,7 +138,13 @@ export class FunnelTelemetry {
     public isEnabled(): boolean {
         try {
             if (!usageFlagEnabled(process.env.NATIVELY_FUNNEL_ENABLED)) return false;
-            if (SettingsManager.getInstance().get('telemetryEnabled') === false) return false;
+            if ((require('../utils/byokOnlyMode') as typeof import('../utils/byokOnlyMode')).byokOnlyEnabled()) return false; // BYOK-only: no managed traffic
+            // OPT-IN. Remote funnel telemetry is the only traffic that is not
+            // a request the user configured (a provider call, an update check),
+            // so an install must not send it unless the user turned telemetry
+            // ON. Local-only TelemetryService JSONL still defaults on.
+            const setting = SettingsManager.getInstance().get('telemetryEnabled');
+            if (setting !== true && !this.devEndpoint()) return false;
             return app.isPackaged || !!this.devEndpoint();
         } catch {
             return false;
@@ -198,7 +193,6 @@ export class FunnelTelemetry {
                 failuresDay: typeof raw?.failuresDay === 'string' ? raw.failuresDay : '',
                 failuresReported: Array.isArray(raw?.failuresReported) ? raw.failuresReported.filter((f: unknown) => typeof f === 'string').slice(0, 50) : [],
                 runEndReported: typeof raw?.runEndReported === 'string' ? raw.runEndReported.slice(0, 120) : '',
-                lastCheckout: normalizeLastCheckout(raw?.lastCheckout),
             };
         }
         return this.state;
@@ -331,37 +325,7 @@ export class FunnelTelemetry {
 
     /** Record one event. Never throws. */
     public track(eventType: string, props?: FunnelProps): FunnelTrackResult {
-        let result: FunnelTrackResult;
-        try { result = this.getClient().track(eventType, props); } catch { return 'error'; }
-        // Both ways a checkout link leaves (the open-external IPC and a window
-        // opened by the page) end here, so both are remembered. Only a queued
-        // event is: with Usage statistics off nothing is written.
-        if (eventType === 'checkout_opened' && result === 'queued') this.rememberCheckout(props);
-        return result;
-    }
-
-    private rememberCheckout(props?: FunnelProps): void {
-        try {
-            const paid = ['api', 'pro', 'api_pro'].includes(String(this.snapshot?.().entitlement));
-            const st = this.loadState();
-            st.lastCheckout = {
-                at: Date.now(),
-                product: typeof props?.product === 'string' ? props.product : null,
-                surface: typeof props?.surface === 'string' ? props.surface : 'other',
-                paidAtCheckout: paid,
-            };
-            this.saveState();
-        } catch { /* a survey hint is never worth a failed checkout */ }
-    }
-
-    /**
-     * The last checkout this install opened with Usage statistics on, or null.
-     * Also null while Usage statistics is off now: the survey card it feeds
-     * must not ask then. The stored value is kept, so turning statistics back
-     * on brings it back.
-     */
-    public lastCheckout(): LastCheckout | null {
-        try { return this.isEnabled() ? this.loadState().lastCheckout : null; } catch { return null; }
+        try { return this.getClient().track(eventType, props); } catch { return 'error'; }
     }
 
     /** ipcHandlers hands this in once it can answer; until then events carry no entitlement. */

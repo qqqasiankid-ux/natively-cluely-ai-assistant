@@ -94,6 +94,12 @@ const distDir = (() => {
   if (!fs.existsSync(path.join(target, 'electron/LLMHelper.js'))) {
     throw new Error('tsc emission failed — LLMHelper.js missing from isolated tree');
   }
+  // tsc emits only the .ts under src/, but electron/ requires src/lib/**/*.mjs
+  // (examMode, funnel, diagram, ...) by relative path; carry them into the tree.
+  fs.cpSync(path.join(repoRoot, 'src', 'lib'), path.join(target, 'src', 'lib'), {
+    recursive: true,
+    filter: (p) => fs.statSync(p).isDirectory() || p.endsWith('.mjs'),
+  });
   // Realpath the tmp dir: on macOS, os.tmpdir() returns a path under /var/...
   // which is itself a symlink to /private/var/...; Node's require() resolves
   // module paths through the realpath, so caching under the pre-realpath

@@ -27,6 +27,7 @@ import { resizeEnvelopeFor, OVERLAY_PANEL_INSET } from '../src/lib/overlayCustom
 import { decideLauncherClose } from '../src/lib/launcherCloseDecision.mjs';
 import { DEV_SERVER_URL } from './devServerUrl';
 import { shortcutRestoreBounds, shortcutRestoreDisplay } from './utils/shortcutRestore';
+import { isWindowOnAnyDisplay, recoverBoundsForDisplayChange } from './utils/displayRecovery';
 
 const isEnvDev = process.env.NODE_ENV === 'development';
 const isPackaged = app.isPackaged;
@@ -39,7 +40,7 @@ console.log(
 // Force production mode if running as packaged app or inside app bundle
 const isDev = isEnvDev && !isPackaged;
 
-const overlayResizeTracePath = '/tmp/natively-overlay-resize-trace.log';
+const overlayResizeTracePath = '/tmp/app-overlay-resize-trace.log';
 
 function traceOverlayResize(event: string, data: Record<string, unknown>): void {
   if (!isDev) return;
@@ -61,7 +62,6 @@ export class WindowHelper {
   private launcherWindow: BrowserWindow | null = null;
   private overlayWindow: BrowserWindow | null = null;
   private isWindowVisible: boolean = false;
-  private visibilityListener: ((visible: boolean) => void) | null = null;
   // Stop with the notepad open (2026-10-31): launcher mode is entered but its
   // window waits until the notepad is closed (switchToLauncher's `hidden`).
   private launcherShowOwed = false;
@@ -702,6 +702,8 @@ export class WindowHelper {
     // now, at creation — a session that STARTS undetectable would otherwise show
     // a taskbar button until the user toggled the setting off and on again.
     this.syncLauncherTaskbarForStealth();
+    // While undetectable, index.html's <title> must not become the window name.
+    this.appState.guardWindowTitle(this.launcherWindow);
 
     // 3:2 SHAPE LOCK. The user can scale the launcher freely upward from the
     // 1200x800 minimum, but every user drag stays 3:2 — the OS constrains the
@@ -840,7 +842,7 @@ export class WindowHelper {
     // long yellow Scripting block = a JS main-thread loop; a flat gap with no JS
     // = a compositor/GPU stall (the software-compositing blur path). Detached so
     // it stays usable even when the launcher renderer stops pumping its loop.
-    if (process.env.NATIVELY_OPEN_DEVTOOLS === '1') {
+    if (process.env.NATIVELY_OPEN_DEVTOOLS === '1' && !app.isPackaged) {
       try {
         this.launcherWindow.webContents.openDevTools({ mode: 'detach' });
         console.warn('[Diag] NATIVELY_OPEN_DEVTOOLS=1 → launcher DevTools opened (detached)');
@@ -983,12 +985,9 @@ export class WindowHelper {
         }
       });
     } else if (process.platform === 'win32') {
-      // 'floating' level (HWND_TOPMOST baseline) is not enough to render above
-      // fullscreen browser windows (F11). 'screen-saver' uses a higher TOPMOST
-      // priority that wins against window-mode fullscreen apps. macOS uses
-      // visibleOnFullScreen above; Windows has no equivalent flag, so the level
-      // itself is what controls fullscreen visibility. See issue #167.
-      this.overlayWindow.setAlwaysOnTop(true, 'screen-saver');
+      // 'floating' (level 3), the band panel apps use. 'screen-saver' (level
+      // 1000) sits above normal panels and is easy to pick out of the window list.
+      this.overlayWindow.setAlwaysOnTop(true, 'floating');
     }
 
     this.overlayWindow.loadURL(`${startUrl}?window=overlay`).catch((e) => {
@@ -1003,7 +1002,7 @@ export class WindowHelper {
     // --- 3. Startup Sequence ---
     this.launcherWindow.once('ready-to-show', () => {
       this.switchToLauncher();
-      this.setWindowVisible(true);
+      this.isWindowVisible = true;
     });
 
     this.setupWindowListeners();
@@ -1239,7 +1238,7 @@ export class WindowHelper {
         }
         e.preventDefault();
         this.launcherWindow?.hide();
-        this.setWindowVisible(false);
+        this.isWindowVisible = false;
       });
 
       // Sync maximize state to renderer so WindowControls stays in sync (Windows/Linux only).
@@ -1270,8 +1269,6 @@ export class WindowHelper {
       });
     }
 
-    this.trackLauncherMinimize(this.launcherWindow);
-
     this.launcherWindow.on('closed', () => {
       this.cancelLauncherResizeAnimation();
       this.appState.recordNativeOomTrace('launcher-window-closed', { window: 'launcher' });
@@ -1291,7 +1288,7 @@ export class WindowHelper {
         this.overlayWindow.close();
       }
       this.overlayWindow = null;
-      this.setWindowVisible(false);
+      this.isWindowVisible = false;
     });
 
     // Listen for overlay close (e.g. Cmd+W). Never truly destroy it — either
@@ -1316,18 +1313,24 @@ export class WindowHelper {
         }
       });
 
-      // Re-assert always-on-top on blur (Windows only). Screen-sharing tools
-      // (Zoom, Lark, Teams, etc.) hook the DWM compositor and can demote even
-      // HWND_TOPMOST windows below their shared content layer. Re-applying the
-      // 'screen-saver' level on every blur keeps the overlay above the share
-      // surface. Skipped on macOS — re-asserting setAlwaysOnTop there triggers
-      // [NSApp activate], which steals focus from the underlying app. See #130.
+      // Re-assert always-on-top on blur (Windows only), and only when the flag
+      // has actually dropped. Screen-sharing tools (Zoom, Lark, Teams, etc.)
+      // hook the DWM compositor and can demote HWND_TOPMOST windows. Calling
+      // setAlwaysOnTop while the flag is already set reorders the topmost band
+      // and flickers against another always-on-top window (OnVUE). Skipped on
+      // macOS — re-asserting setAlwaysOnTop there triggers [NSApp activate],
+      // which steals focus from the underlying app. See #130.
       if (process.platform === 'win32') {
         this.overlayWindow.on('blur', () => {
           if (!this.overlayWindow || this.overlayWindow.isDestroyed()) return;
           if (!this.overlayWindow.isVisible()) return;
-          this.overlayWindow.setAlwaysOnTop(true, 'screen-saver');
-          this.raiseOverlayAuxWindows();
+          // Skip when the flag is already set. Calling setAlwaysOnTop again
+          // reorders the topmost band, so a competing always-on-top window
+          // (OnVUE) flickers as the two fight on every blur.
+          if (!this.overlayWindow.isAlwaysOnTop()) {
+            this.overlayWindow.setAlwaysOnTop(true, 'floating');
+            this.raiseOverlayAuxWindows();
+          }
         });
         // Without the no-activate policy (no stealth hook) a click or focus()
         // activates the overlay, and Windows brings an activated window to the
@@ -1399,50 +1402,6 @@ export class WindowHelper {
     return this.isWindowVisible;
   }
 
-  /**
-   * Called when the main window (launcher or overlay) is shown or hidden, by
-   * any path: Toggle Visibility, the tray, a screenshot's brief hide, a mode
-   * switch; and when the overlay collapses or expands. The argument is the
-   * window's own visibility (isVisible()). The phone mirror's Show / Hide
-   * button reads it (#667).
-   */
-  public onVisibilityChange(listener: ((visible: boolean) => void) | null): void {
-    this.visibilityListener = listener;
-  }
-
-  private setWindowVisible(visible: boolean): void {
-    if (this.isWindowVisible === visible) return;
-    this.isWindowVisible = visible;
-    this.notifyVisibilityListener();
-  }
-
-  /**
-   * A minimized launcher is off screen: Toggle Visibility (Cmd/Ctrl+B), the
-   * dock click and the phone's Show / Hide (#667) read the visibility flag.
-   * Left at "shown", the first Cmd/Ctrl+B only hid a window already gone and
-   * the phone offered Hide. Both platforms: the in-app minimize button,
-   * Cmd+M, Win+Down and the taskbar all end in 'minimize', and the dock or
-   * taskbar restore comes back through 'restore'. Launcher mode only: in
-   * overlay mode the launcher is hidden anyway and the overlay owns the flag.
-   */
-  private trackLauncherMinimize(win: BrowserWindow): void {
-    win.on('minimize', () => {
-      if (this.currentWindowMode === 'launcher') this.setWindowVisible(false);
-    });
-    win.on('restore', () => {
-      if (this.currentWindowMode !== 'launcher' || win.isDestroyed()) return;
-      if (!win.isMinimized()) this.setWindowVisible(true);
-    });
-  }
-
-  private notifyVisibilityListener(): void {
-    try {
-      this.visibilityListener?.(this.isWindowVisible);
-    } catch (err) {
-      console.warn('[WindowHelper] visibility listener failed:', err);
-    }
-  }
-
   // "Maximized" for the launcher means EITHER our ratio-preserving zoom (the
   // WindowControls button path, which never calls native maximize) or a real
   // OS-initiated maximize (Win+Up / snap). Reporting only isMaximized() would
@@ -1484,7 +1443,7 @@ export class WindowHelper {
     this.applyOverlayAuxVisibility(false);
     this.overlayWindow?.hide();
     this.lastLauncherShowInactive = null;
-    this.setWindowVisible(false);
+    this.isWindowVisible = false;
   }
 
   // Apply the click-through (mouse passthrough) policy on the overlay window.
@@ -2389,16 +2348,12 @@ export class WindowHelper {
   // theme/opacity/hasContent). Cached for aux (re)loads; hasContent also
   // gates the toggle window's visibility.
   public setOverlayUiState(state: { hasContent?: boolean } & Record<string, unknown>): void {
-    const wasExpanded = this.isOverlayExpanded();
     this.lastOverlayUiState = state;
     this.toggleHasContent = !!state?.hasContent;
     for (const w of [this.pillWindow, this.toggleWindow]) {
       if (w && !w.isDestroyed()) w.webContents.send('overlay-ui-state', state);
     }
     this.syncOverlayAuxVisibility();
-    // Cmd/Ctrl+B in overlay mode collapses first and hides the window 400 ms
-    // later: to the user it is gone from the collapse, so listeners hear it then.
-    if (this.isOverlayExpanded() !== wasExpanded) this.notifyVisibilityListener();
   }
 
   // An aux window asking for the last broadcast, once it is subscribed.
@@ -2430,7 +2385,7 @@ export class WindowHelper {
     // switchToOverlay(). Must come before show()/showInactive() so the window
     // lands at the correct level on first paint (issue #136).
     if (process.platform === 'win32') {
-      this.overlayWindow.setAlwaysOnTop(true, 'screen-saver');
+      this.overlayWindow.setAlwaysOnTop(true, 'floating');
     }
 
     if (this.appState.getOverlayMousePassthrough()) {
@@ -2464,12 +2419,6 @@ export class WindowHelper {
     if (this.overlayWindow && !this.overlayWindow.isDestroyed()) {
       this.overlayWindow.hide();
     }
-    // In overlay mode the overlay is the main window: it is gone now. Left at
-    // "shown", the first Cmd/Ctrl+B only collapsed the hidden overlay and the
-    // phone (#667) offered Hide. With it cleared, Cmd/Ctrl+B takes the
-    // "hidden but expanded" path in AppState.toggleMainWindow and shows it
-    // as it was, in one press.
-    if (this.currentWindowMode === 'overlay') this.setWindowVisible(false);
   }
 
   /**
@@ -2576,6 +2525,53 @@ export class WindowHelper {
       }
     }
     return minimum;
+  }
+
+  /**
+   * A monitor was added/removed/rescaled: put the launcher back on a real
+   * display and keep a filled/zoomed launcher filling the display it lands on.
+   * Called from main's debounced `display-metrics-changed` handler, which also
+   * re-asserts capture exclusion. Never throws; a removed display must not take
+   * the main process down.
+   */
+  public recoverAfterDisplayChange(): void {
+    try {
+      const launcher = this.launcherWindow;
+      if (launcher && !launcher.isDestroyed()) {
+        const bounds = launcher.getBounds();
+        const display = screen.getDisplayMatching(bounds);
+        const onAnyDisplay = isWindowOnAnyDisplay(
+          bounds,
+          screen.getAllDisplays().map((d) => d.workArea),
+        );
+        let target: Electron.Rectangle;
+        if (this.launcherFilled) {
+          target = { ...display.workArea };
+        } else if (this.launcherZoomed) {
+          target = zoomedLauncherBounds(display.workArea);
+        } else {
+          target = recoverBoundsForDisplayChange(bounds, display.workArea, onAnyDisplay, { launcher: true });
+        }
+        if (target.x !== bounds.x || target.y !== bounds.y || target.width !== bounds.width || target.height !== bounds.height) {
+          launcher.setBounds(target, false);
+          const actual = launcher.getBounds();
+          this.launcherPosition = { x: actual.x, y: actual.y };
+          this.launcherSize = { width: actual.width, height: actual.height };
+        }
+        this.refreshLauncherMinimum(display.workArea);
+      }
+    } catch (err) {
+      console.warn('[WindowHelper] launcher display-change recovery failed (non-fatal):', err);
+    }
+
+    try {
+      if (this.overlayWindow && !this.overlayWindow.isDestroyed()) {
+        this.clampOverlayGroupIntoWorkArea();
+        this.positionOverlayAuxWindows();
+      }
+    } catch (err) {
+      console.warn('[WindowHelper] overlay display-change recovery failed (non-fatal):', err);
+    }
   }
 
   /** Position before show/expand, synchronously on Electron's main process. */
@@ -2751,7 +2747,7 @@ export class WindowHelper {
       if (opts?.hidden) {
         this.applyOverlayAuxVisibility(false);
         if (this.overlayWindow.isVisible()) this.overlayWindow.hide();
-        this.setWindowVisible(false);
+        this.isWindowVisible = false;
       } else
       // Restore opacity before showing (it may have been zeroed by hideMainWindow).
       // The opacity shield only matters when the overlay is actually going to be
@@ -2793,7 +2789,7 @@ export class WindowHelper {
             this.pillWindow?.setOpacity(1);
             this.toggleWindow?.setOpacity(1);
             // Re-assert z-order on Windows — DWM can silently demote the HWND after hide/show
-            this.overlayWindow.setAlwaysOnTop(true, 'screen-saver');
+            this.overlayWindow.setAlwaysOnTop(true, 'floating');
             if (!inactive) this.overlayWindow.focus();
             // The aux windows were shown and raised before this timer ran.
             this.raiseOverlayAuxWindows();
@@ -2820,7 +2816,7 @@ export class WindowHelper {
         // Skipped on macOS — calling setAlwaysOnTop triggers [NSApp activate] which
         // steals focus from Zoom/browser even when showInactive() was used.
         if (process.platform === 'win32') {
-          this.overlayWindow.setAlwaysOnTop(true, 'screen-saver');
+          this.overlayWindow.setAlwaysOnTop(true, 'floating');
         }
         if (inactive) this.overlayWindow.showInactive();
         else this.overlayWindow.show();
@@ -2831,7 +2827,7 @@ export class WindowHelper {
         // Only grab focus for explicit user-initiated shows (not shortcut/ghost shows)
         if (!inactive) this.overlayWindow.focus();
       }
-      this.setWindowVisible(true);
+      this.isWindowVisible = true;
     }
 
     // Hide Launcher SECOND
@@ -2910,16 +2906,9 @@ export class WindowHelper {
     // notepad, is still up, so there is no no-window gap to guard against)
     if (hidden) {
       this.launcherShowOwed = true;
-      this.setWindowVisible(false);
+      this.isWindowVisible = false;
     } else if (this.launcherWindow && !this.launcherWindow.isDestroyed()) {
       this.launcherShowOwed = false;
-      // Minimized (the in-app button, Cmd+M): show() and showInactive() do
-      // not reliably bring a miniaturized window back on macOS, so restore it
-      // first and one Cmd+B is enough. Not on Windows: there show() and
-      // showInactive() (SW_SHOWNOACTIVATE) already restore a minimized
-      // window, and restore() would activate it, taking focus from the
-      // user's app on a ghost show.
-      if (process.platform === 'darwin' && this.launcherWindow.isMinimized()) this.launcherWindow.restore();
       if (process.platform === 'win32' && this.contentProtection) {
         // Opacity Shield: Show at 0 opacity first
         this.launcherWindow.setOpacity(0);
@@ -2936,20 +2925,15 @@ export class WindowHelper {
           }
         }, 60);
       } else {
-        // Hold the window in a local and re-check before focus(): an uncaught
-        // TypeError on the focus() line (3.2.1 main.js 526640, 9 macOS installs,
-        // mid-run) means the launcher was gone by the time show() returned. Cause
-        // unproven; a missed focus is harmless, a throw here kills the app.
-        const launcher = this.launcherWindow;
         // Restore opacity (may have been zeroed pre-screenshot by hideMainWindow)
-        launcher.setOpacity(1);
-        launcher.setContentProtection(this.contentProtection);
-        if (inactive) launcher.showInactive();
-        else launcher.show();
-        if (!inactive && !launcher.isDestroyed()) launcher.focus();
+        this.launcherWindow.setOpacity(1);
+        this.launcherWindow.setContentProtection(this.contentProtection);
+        if (inactive) this.launcherWindow.showInactive();
+        else this.launcherWindow.show();
+        if (!inactive) this.launcherWindow.focus();
       }
       this.lastLauncherShowInactive = requestedInactive;
-      this.setWindowVisible(true);
+      this.isWindowVisible = true;
     }
 
     // Hide Overlay SECOND
@@ -3137,7 +3121,7 @@ export class WindowHelper {
     // a close-to-tray; stealing focus there is the opposite of what was asked.
     const overlay = this.overlayWindow;
     if (overlay && !overlay.isDestroyed() && overlay.isVisible()) {
-      overlay.setAlwaysOnTop(true, 'screen-saver');
+      overlay.setAlwaysOnTop(true, 'floating');
       this.raiseOverlayAuxWindows();
     }
   }

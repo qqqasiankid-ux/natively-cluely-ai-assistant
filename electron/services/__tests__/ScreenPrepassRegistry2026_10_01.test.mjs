@@ -440,7 +440,9 @@ describe('a breaker never outlives the selection it was about', () => {
     };
     let n = 0;
     const understand = () => {
-      const png = path.join(userData, `screen-${++n}.png`);
+      const shotDir = path.join(userData, 'screenshots');
+      fs.mkdirSync(shotDir, { recursive: true });
+      const png = path.join(shotDir, `screen-${++n}.png`);
       fs.writeFileSync(png, renderDigitsPng(String(1000 + n)));      // a new image each time: no cache hit
       return svc.understand({
         imagePaths: [png], userAction: 'what_to_answer', transcript: 'q', screenUnderstandingMode: 'vision_first',

@@ -660,7 +660,7 @@ export class LifecycleTracker {
       // the event. The marker is still PID-scoped (we never read across
       // PIDs), so this is safe even though it's not durable across reboots.
       try {
-        return path.join(os.tmpdir(), `natively-lifecycle-${process.pid}.json`);
+        return path.join(os.tmpdir(), `app-lifecycle-${process.pid}.json`);
       } catch {
         return null;
       }

@@ -105,6 +105,20 @@ describe('saved meetings (2026-10-04)', () => {
     db.prepare(`INSERT INTO transcripts (meeting_id, speaker, content, timestamp_ms) VALUES ('m1', 'user', 'old line', 7)`).run();
     assert.deepEqual(dbMgr.getMeetingDetails('m1').transcript.map(t => 'origin' in t), [false]);
   });
+
+  test('v34 removes legacy screenshot previews while preserving other metadata', () => {
+    if (!dbMgr.isAvailable()) return;
+    const db = dbMgr.getDb();
+    dbMgr.saveMeeting(meeting(), 1000, 5000);
+    db.prepare(`INSERT INTO ai_interactions (meeting_id, type, timestamp, user_query, ai_response, metadata_json) VALUES ('m1', 'assist', 1, 'q', 'a', ?)`)
+      .run(JSON.stringify({ items: ['x'], images: ['data:image/jpeg;base64,' + Buffer.from('screen').toString('base64')] }));
+    db.pragma('user_version = 33');
+    close(); open();
+    const row = dbMgr.getDb().prepare(`SELECT metadata_json FROM ai_interactions WHERE meeting_id = 'm1'`).get();
+    assert.deepEqual(JSON.parse(row.metadata_json), { items: ['x'] });
+    assert.equal(dbMgr.getDb().pragma('user_version', { simple: true }), 35);
+    assert.ok(!row.metadata_json.includes('data:image'));
+  });
 });
 
 describe('vec0 block size (2026-10-04)', () => {

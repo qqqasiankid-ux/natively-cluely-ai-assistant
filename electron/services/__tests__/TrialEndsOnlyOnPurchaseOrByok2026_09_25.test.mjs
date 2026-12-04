@@ -6,11 +6,11 @@
 //     off 'natively'; a trial that merely ran out of time left the app pointed
 //     at the managed route holding a token the server now refuses. Every request
 //     failed and the model chip still read "Natively API".
-//   • Buying did not end it. `set-natively-api-key` overwrites the sentinel with
+//   • Buying did not end it. `set-app-api-key` overwrites the sentinel with
 //     the real key but left the trial token in place, so "Free trial active" and
 //     its countdown kept rendering next to the key just paid for.
 //
-// And one way a trial could end that must NOT: `set-natively-api-key` stores the
+// And one way a trial could end that must NOT: `set-app-api-key` stores the
 // key BEFORE the server verifies it, so a REFUSED key reverted the model to
 // Gemini and killed a trial that still had time on it. A key bought minutes ago
 // can be refused for hours while provisioning catches up, which is exactly when
@@ -158,7 +158,7 @@ describe('buying ends the trial', () => {
     // Pro activation alone.
     verifyReply = { status: 200, body: { ok: true, has_pro: false, plan: 'standard' } };
 
-    const res = await handlers.get('set-natively-api-key')({}, REAL_KEY);
+    const res = await handlers.get('set-app-api-key')({}, REAL_KEY);
 
     assert.equal(res.success, true, `save failed: ${JSON.stringify(res)}`);
     assert.equal(cm.getNativelyApiKey(), REAL_KEY, 'the real key replaces the sentinel');
@@ -171,7 +171,7 @@ describe('buying ends the trial', () => {
   test('clearing a key does not invent a trial to end', async () => {
     verifyReply = { status: 200, body: { ok: true, has_pro: false, plan: 'standard' } };
     sends = [];
-    await handlers.get('set-natively-api-key')({}, '');
+    await handlers.get('set-app-api-key')({}, '');
     assert.equal(
       sends.filter((s) => s.channel === 'trial-ended').length,
       0,
@@ -185,7 +185,7 @@ describe('a key the server refuses must not end a running trial', () => {
     giveTrial(inMinutes(20));
     verifyReply = { status: 401, body: { ok: false, error: 'key_not_found' } };
 
-    const res = await handlers.get('set-natively-api-key')({}, REAL_KEY);
+    const res = await handlers.get('set-app-api-key')({}, REAL_KEY);
 
     assert.equal(res.success, false, 'the refusal is still reported to the user');
     assert.ok(cm.getTrialToken(), 'the trial must survive a key that authenticates nowhere');

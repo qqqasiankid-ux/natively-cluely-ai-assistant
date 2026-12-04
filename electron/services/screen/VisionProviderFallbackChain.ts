@@ -27,7 +27,7 @@
 //   - Errors are classified into safe buckets (timeout, rate_limited, no_vision,
 //     provider_error, network, auth_error).
 
-import fs from 'node:fs/promises';
+import { statImage } from './volatileImages';
 import { ImageOptimizer, OptimizedImage, ProviderHint, getImageOptimizer } from './ImageOptimizer';
 
 // ─── Public types ─────────────────────────────────────────────────────────
@@ -231,7 +231,7 @@ export async function runVisionFallback(params: RunFallbackParams): Promise<Visi
 
   // Validate source exists once so we don't keep re-statting per provider.
   try {
-    await fs.stat(params.imagePath);
+    await statImage(params.imagePath);
   } catch (err: any) {
     return {
       ok: false,
@@ -432,7 +432,6 @@ export async function runVisionFallback(params: RunFallbackParams): Promise<Visi
           controller.signal.addEventListener('abort', () => reject(controller.signal.reason ?? new Error('per-provider-timeout')), { once: true });
         }),
       ]);
-      clearTimeout(timer);
       const durationMs = Date.now() - providerStarted;
 
       if (typeof output === 'string' && output.trim().length > 0) {
@@ -469,7 +468,6 @@ export async function runVisionFallback(params: RunFallbackParams): Promise<Visi
         params.telemetry?.({ type: 'vision_fallback', from: provider.id, to: next.id });
       }
     } catch (err: any) {
-      clearTimeout(timer);
       const durationMs = Date.now() - providerStarted;
       const errorClass = classifyError(err, controller.signal.aborted);
       // Was the deadline that fired the provider's own, or one WE imposed? When
@@ -508,6 +506,10 @@ export async function runVisionFallback(params: RunFallbackParams): Promise<Visi
         const next = params.providers[i + 1];
         params.telemetry?.({ type: 'vision_fallback', from: provider.id, to: next.id });
       }
+    } finally {
+      clearTimeout(timer);
+      // Shared cache outputs are reference-counted inside ImageOptimizer.
+      await optimizer.cleanup(optimized);
     }
   }
 

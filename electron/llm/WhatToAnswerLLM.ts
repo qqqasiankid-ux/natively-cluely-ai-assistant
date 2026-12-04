@@ -27,6 +27,7 @@ import { isCodeVerificationEnabled } from "./codeVerification/verificationEnable
 import type { WhatToAnswerRequestSnapshot } from "./whatToAnswerRequestSnapshot";
 import { withDiagramContract, withDiagramTurnBlock } from "./diagramPromptSignals";
 import { looksCutOff } from "./repairCap";
+import { withExamScreenshotAnswer } from "../services/examQuickAnswer";
 
 // Wall-clock budget for the pre-stream mode-context HYBRID retrieval await.
 // The hybrid retriever embeds the live query, and the embedder's own hard
@@ -1190,9 +1191,7 @@ The user triggered this action with a coding problem on screen and NO new questi
                     });
                 } catch { return ''; }
             })();
-            // The user's repositories (#781), which the V3 composer carries as code_repos.
-            const _codeReposBlock = _v3p ? '' : await (require('../services/answerPersonalContext') as typeof import('../services/answerPersonalContext')).codeReposBlockForAnswers(answerPlan?.question || '');
-            const _wtaLegacyUser = [_wtaUserBase, _personalBlock, _codeReposBlock].filter(Boolean).join('\n\n');
+            const _wtaLegacyUser = _personalBlock ? `${_wtaUserBase}\n\n${_personalBlock}` : _wtaUserBase;
             const _wtaUserMessage = _v3p ? _wtaUserBase : withDiagramTurnBlock(_wtaLegacyUser, diagramTurn);
             // PR #429 Bug 003: `_v3p?.system ?? finalPromptOverride` discarded the
             // ACTIVE SKILL block on every V3 turn — finalPromptOverride is its only
@@ -1202,6 +1201,8 @@ The user triggered this action with a coding problem on screen and NO new questi
             // contract; every other composition already carries exactly one, and
             // the helper never adds a second.
             _wtaSystemPrompt = withDiagramContract(_wtaSystemPrompt, diagramTurn, { tier: v2Tier, surface: 'live' });
+            // Screenshot→answer only. A text turn keeps the prompt it already had.
+            if (hasAttachedImages) _wtaSystemPrompt = withExamScreenshotAnswer(_wtaSystemPrompt);
             if (_v3p) console.log('[WhatToAnswerLLM] V3 prompt in effect (Phase 6 wiring)');
             // INSTRUMENTATION FIX (session C forensics, 2026-08-21): the
             // prompt_assembled trace above describes the V1 packet, which is

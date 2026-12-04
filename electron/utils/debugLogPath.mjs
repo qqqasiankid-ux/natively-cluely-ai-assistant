@@ -1,16 +1,16 @@
 // electron/utils/debugLogPath.mjs
 //
-// Where natively_debug.log lives. Kept pure and free of Electron so both
+// Where app_debug.log lives. Kept pure and free of Electron so both
 // branches are exercised on any OS; main.ts's getLogFile is the only consumer.
 
 import path from 'node:path';
 
-export const DEBUG_LOG_FILENAME = 'natively_debug.log';
+export const DEBUG_LOG_FILENAME = 'app_debug.log';
 
 /**
  * An agent instance (scripts/dev-agent.mjs) keeps its log inside its own
  * userData. Every launch truncates or rotates the log it opens, so a shared
- * ~/Documents/natively_debug.log let an agent instance wipe the log of the
+ * ~/Documents/app_debug.log let an agent instance wipe the log of the
  * developer's app, or of another agent's instance, mid-session.
  *
  * A packaged build ignores the variable, the same gate main.ts applies to

@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** A user whose selected model is direct DeepSeek Flash gets their screenshots read by it. Today Natively never sends DeepSeek an image, although Flash reads them.
+**Goal:** A user whose selected model is direct DeepSeek Flash gets their screenshots read by it. Today Vexl never sends DeepSeek an image, although Flash reads them.
 
 **Architecture:** The DeepSeek adapter learns to attach images (OpenAI `image_url` parts, the format measured live). DeepSeek stops being "decided by the route" in the resolver and becomes an ordinary provider: the name list says Flash reads images, anything else is tested once (phase 3a). The streaming vision chain seats a DeepSeek rung only for a selected DeepSeek model the resolver says reads images, and Direct Assist forwards images on the same answer. One phase-3a judge gap found while measuring is closed first.
 
@@ -24,7 +24,7 @@
 - Never send blind. DeepSeek Pro answers HTTP 200 without seeing the image, so a DeepSeek model is sent a screenshot only when the resolver says yes (the name list for Flash, or a passed one-time test). Unknown is never seated and never forwarded.
 - A DeepSeek rung is seated only for the model the user selected, as every gateway rung is: it is never recruited for someone else's turn.
 - Other gateways' DeepSeek models are unaffected. The name-list entry covers direct ids and AgentRouter's (measured in phase 1); OpenRouter's catalogue lists its DeepSeek Flash as text-only and stays authoritative there.
-- Only one Natively dev app and one build at a time on this machine. Before each build check `pgrep -f '^node scripts/build-electron.js'` and `pgrep -fl 'electron --test'`; before an app run check `pgrep -f '^node scripts/dev-agent.mjs'` (anchor the pattern, or a waiting loop matches itself).
+- Only one Vexl dev app and one build at a time on this machine. Before each build check `pgrep -f '^node scripts/build-electron.js'` and `pgrep -fl 'electron --test'`; before an app run check `pgrep -f '^node scripts/dev-agent.mjs'` (anchor the pattern, or a waiting loop matches itself).
 - API keys are never printed or put on argv. Land on local `main` only. Commit trailer: `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
 - Out of scope: the screen-reading registry gets no DeepSeek rung here (phase 5 gives both paths one ordering); `generateWithDeepseek` (non-streaming) stays text-only, since nothing routes an image to it.
 
@@ -240,7 +240,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
  * Direct DeepSeek Flash reads screenshots (2026-10-01).
  *
  * Measured: api.deepseek.com reads an image sent as an OpenAI `image_url` part
- * on deepseek-flash and deepseek-v4-flash, and Natively never sent one — the
+ * on deepseek-flash and deepseek-v4-flash, and Vexl never sent one — the
  * adapter had no image argument, and the screenshots scope guard was handed
  * the text only. deepseek-v4-pro answers HTTP 200 with a made-up reply, so the
  * adapter carries images for whichever model it is given and the callers
@@ -283,7 +283,7 @@ function helper(state = {}) {
     assertOutboundScopes: (provider, text, imagePaths) => { scopes.push({ provider, images: (imagePaths || []).length }); },
     assertOutboundImagesAllowed: () => {}, getDeniedOutboundScopes: () => [],
     visionHealth: new Map(), modelVersionManager: { getAllVisionTiers: () => [], onModelError: async () => {} },
-    codexCliConfig: { enabled: false }, isCodexAvailable: () => false, antigravityFallbackModel: () => null, hasNatively: () => false,
+    codexCliConfig: { enabled: false }, isCodexAvailable: () => false, antigravityFallbackModel: () => null, hasVexl: () => false,
     _deepseekClient: { chat: { completions: { create: async (body) => { requests.push(body); return (async function* () { yield { choices: [{ delta: { content: 'ok' } }] }; })(); } } } },
     ...state,
   });

@@ -55,6 +55,7 @@ import * as crypto from 'crypto';
 import * as os from 'os';
 import { app, shell } from 'electron';
 import { describeOAuthError, renderOAuthCallbackPage } from './oauth/callbackPage';
+import { isTransientError, parseRetryAfterMs, retryWithBackoff, RetryableHttpError } from '../utils/retry';
 
 // We import CredentialsManager lazily inside getters/setters so a missing
 // or uninitialised instance doesn't crash the module (test harness can
@@ -71,6 +72,10 @@ export const CODEX_OAUTH_CLIENT_ID = 'app_EMoamEEZ73f0CkXaXp7hrann';
 // OpenAI's ChatGPT OAuth endpoints. The same endpoints the codex CLI uses.
 export const CODEX_OAUTH_AUTHORIZE_URL = 'https://auth.openai.com/oauth/authorize';
 export const CODEX_OAUTH_TOKEN_URL = 'https://auth.openai.com/oauth/token';
+
+// Per-request ceiling for the token endpoint. Without it a hung socket pins the
+// single-flight refresh forever and every Codex request queues behind it.
+const CODEX_OAUTH_TOKEN_TIMEOUT_MS = 10_000;
 
 // `openid profile email` gives us a profile + email for the Settings UI;
 // `offline_access` is required to receive a refresh_token from the
@@ -522,17 +527,31 @@ export class CodexOAuthService extends EventEmitter {
       }
       let response: Response;
       try {
-        response = await fetch(CODEX_OAUTH_TOKEN_URL, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Accept: 'application/json',
-          },
-          body: JSON.stringify({
-            client_id: CODEX_OAUTH_CLIENT_ID,
-            grant_type: 'refresh_token',
-            refresh_token: tokens.refreshToken,
-          }),
+        // Refresh is idempotent until it succeeds, so a network blip / 429 / 5xx
+        // is retried (bounded, jittered). A timeout is not: a hung endpoint hangs again.
+        response = await retryWithBackoff(async () => {
+          const res = await fetch(CODEX_OAUTH_TOKEN_URL, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Accept: 'application/json',
+            },
+            body: JSON.stringify({
+              client_id: CODEX_OAUTH_CLIENT_ID,
+              grant_type: 'refresh_token',
+              refresh_token: tokens.refreshToken,
+            }),
+            signal: AbortSignal.timeout(CODEX_OAUTH_TOKEN_TIMEOUT_MS),
+          });
+          if (res.status === 429 || res.status >= 500) {
+            res.body?.cancel().catch(() => { /* socket back to the pool */ });
+            throw new RetryableHttpError(res.status, parseRetryAfterMs(res.headers.get('retry-after')));
+          }
+          return res;
+        }, {
+          maxAttempts: 3,
+          maxMs: 4_000,
+          shouldRetry: (e) => isTransientError(e) && (e as Error)?.name !== 'TimeoutError',
         });
       } catch (e: any) {
         console.error('[CodexOAuthService] Refresh network error:', e?.message || e);
@@ -712,6 +731,8 @@ export class CodexOAuthService extends EventEmitter {
           redirect_uri: redirectUri,
           code_verifier: codeVerifier,
         }).toString(),
+        // Timeout only, no retry: the authorization code is single-use.
+        signal: AbortSignal.timeout(CODEX_OAUTH_TOKEN_TIMEOUT_MS),
       });
     } catch (e: any) {
       throw new Error(`Codex token exchange network error: ${e?.message || e}`);

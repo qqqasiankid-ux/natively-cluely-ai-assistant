@@ -105,6 +105,8 @@ before(() => {
     processingHelper: { getLLMHelper: () => llmHelper },
     sendModelChanged: noop,
     reconfigureSttProvider: async () => {},
+    // trial:status picks its auth header by undetectable mode (x-auth-token vs x-trial-token).
+    getUndetectable: () => false,
     // The wipe's first act is switching knowledge mode off; count wipes there.
     getKnowledgeOrchestrator: () => ({
       setKnowledgeMode: () => { wipes += 1; },
@@ -165,7 +167,7 @@ describe('something supersedes the expired trial', () => {
     giveTrial(inMinutes(-1));
     verifyReply = { status: 200, body: { ok: true, has_pro: false, plan: 'standard' } };
 
-    const res = await handlers.get('set-natively-api-key')({}, REAL_KEY);
+    const res = await handlers.get('set-app-api-key')({}, REAL_KEY);
 
     assert.equal(res.success, true, `save failed: ${JSON.stringify(res)}`);
     assert.equal(cm.getTrialToken(), undefined, 'a purchase after expiry must end the dead trial too');

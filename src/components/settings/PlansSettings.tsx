@@ -8,7 +8,7 @@ import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from 'framer-m
 import { BEAT, EASE_ENTER, EASE_LEAVE, INK, SETTLE } from '../../lib/plansMotion';
 import { plansVisit } from '../../lib/funnel/plansVisit.mjs';
 import { usePlansSeen } from '../../lib/funnel/usePlansSeen';
-import { usePlanAttention } from './usePlanAttention';
+import { brandOrNeutral } from '../../lib/brandLabel.ts';
 
 // ─── Thin container ─────────────────────────────────────────
 // Natively API (managed AI/STT/search usage) and Natively Pro (a device
@@ -16,7 +16,7 @@ import { usePlanAttention } from './usePlanAttention';
 // grounding) used to live as two separate, identically-branded settings
 // tabs. That read as two competing products even though buying an API
 // Pro/Max/Ultra plan already bundles — and auto-activates — a Pro license
-// server-side (ipcHandlers.ts `set-natively-api-key` handler).
+// server-side (ipcHandlers.ts `set-app-api-key` handler).
 //
 // This wraps both existing components UNCHANGED under one tab and adds a
 // single explanatory line so the relationship is visible instead of
@@ -175,9 +175,6 @@ export const PlansSettings: React.FC<PlansSettingsProps> = ({
     // Funnel (plans_visit): the end of the page (partner programs, refund
     // policy) was on screen, i.e. the visit scrolled all the way down.
     const bottomSeenRef = usePlansSeen(() => plansVisit.seen('bottom'));
-    // Funnel (plans_visit): which plan card a mouse or pen rests on.
-    const plansRootRef = useRef<HTMLDivElement>(null);
-    usePlanAttention(plansRootRef);
     // Natively API is the primary/default-visible path (it's the managed
     // subscription this product sells). The app-only license is always the
     // secondary option UNLESS it's the user's actual active entitlement —
@@ -238,11 +235,11 @@ export const PlansSettings: React.FC<PlansSettingsProps> = ({
                  reason `animated fadeIn` was stripped from NativelyProSettings.
 
             This tab already animates; it does not need the generic cascade. */}
-        <div ref={plansRootRef} className="space-y-6 animated fadeIn">
+        <div className="space-y-6 animated fadeIn">
             <header>
                 <h2 className="settings-heading text-text-primary mb-1">{t('Plans & Billing')}</h2>
                 <p className="text-xs text-text-secondary">
-                    {t('Natively API covers AI, knowledge, voice, and research. Pro, Max, Ultra and Unlimited include the Pro app license at no extra cost. You can also buy Pro on its own if you prefer to use your own AI keys.')}
+                    {t(brandOrNeutral('Natively API', 'Managed API') + ' covers AI, knowledge, voice, and research. Pro, Max, and Ultra include the Pro app license at no extra cost. You can also buy Pro on its own if you prefer to use your own AI keys.')}
                 </p>
             </header>
 

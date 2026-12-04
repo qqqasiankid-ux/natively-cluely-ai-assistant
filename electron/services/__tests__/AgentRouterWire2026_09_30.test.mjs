@@ -216,7 +216,7 @@ describe('Responses API (GPT)', () => {
     await collect(h.streamWithAgentRouter('q', 'SYS')).catch(() => {}); // the replay 402s; the body is what matters
     const r = lastRequest();
     assert.equal(r.body.model, 'gpt-6-astra');
-    assert.equal(r.body.max_output_tokens, 65536, 'getOpenAiMaxOutput: gpt-6 caps at 128000, the app requests its shared 65,536 ceiling');
+    assert.equal(r.body.max_output_tokens, 16384, 'getOpenAiMaxOutput: gpt-6 caps at 128000, the app requests its shared 16,384 ceiling');
     assert.deepEqual(r.body.reasoning, { effort: 'none' }, 'accepted live on 2026-10-28; the first word is the product');
     assert.equal(r.body.max_completion_tokens, undefined);
     assert.equal(r.body.temperature, undefined, 'reasoning models 400 on non-default sampling');
@@ -375,7 +375,7 @@ describe('Anthropic Messages (Claude and DeepSeek)', () => {
     assert.equal(r.body.model, 'claude-opus-5');
     assert.equal(r.body.stream, true);
     assert.equal(r.body.system, 'SYS', 'a plain string, no cache_control blocks');
-    assert.equal(r.body.max_tokens, 65536, 'getClaudeMaxOutput: Opus 5 allows 128K, held to the shared 65,536 ceiling');
+    assert.equal(r.body.max_tokens, 16384, 'getClaudeMaxOutput: Opus 5 allows 128K, held to the shared 16,384 ceiling');
     assert.equal(r.body.temperature, undefined, 'Opus 5 400s on any temperature (claudeAcceptsSamplingParams)');
     assert.deepEqual(r.body.thinking, { type: 'disabled' }, 'extended thinking off, as the native Claude rung sends');
   });
@@ -390,7 +390,7 @@ describe('Anthropic Messages (Claude and DeepSeek)', () => {
     const r = lastRequest();
     assert.equal(r.path, '/v1/messages');
     assert.equal(r.body.model, 'deepseek-v4-flash');
-    assert.equal(r.body.max_tokens, 65536, 'getDeepseekMaxOutput: 393,216 real, held to the shared 65,536 ceiling');
+    assert.equal(r.body.max_tokens, 16384, 'getDeepseekMaxOutput: 393,216 real, held to the shared 16,384 ceiling');
     assert.equal(r.body.temperature, 0.2);
     assert.deepEqual(r.body.thinking, { type: 'disabled' });
     assert.equal(r.body.seed, undefined, 'the Anthropic API has no seed');

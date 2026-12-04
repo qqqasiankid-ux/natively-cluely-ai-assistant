@@ -21,6 +21,7 @@ import Module from 'node:module';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '../../../');
+const vol = await import(pathToFileURL(path.resolve(repoRoot, 'dist-electron/electron/services/screen/volatileImages.js')).href);
 const bundlePath = process.env.SCREENSHOT_HELPER_BUNDLE
   ? path.resolve(process.env.SCREENSHOT_HELPER_BUNDLE)
   : path.resolve(repoRoot, 'dist-electron/electron/ScreenshotHelper.js');
@@ -56,7 +57,8 @@ describe('external images join the screenshot queue', () => {
     const p = await helper.addExternalImage(JPEG, 'jpg');
     assert.equal(path.dirname(p), path.join(userDataDir, 'screenshots'));
     assert.match(path.basename(p), /^[0-9a-f-]{36}\.jpg$/);
-    assert.ok(fs.readFileSync(p).equals(JPEG));
+    assert.ok((await vol.readImageBytes(p)).equals(JPEG), 'bytes intact, read back from memory');
+    assert.equal(fs.existsSync(p), false, 'and no file exists');
     assert.deepEqual(helper.getScreenshotQueue(), [p]);
     const png = await helper.addExternalImage(JPEG, 'png');
     assert.ok(png.endsWith('.png'));
@@ -68,9 +70,9 @@ describe('external images join the screenshot queue', () => {
     const paths = [];
     for (let i = 0; i < 7; i++) paths.push(await helper.addExternalImage(JPEG, 'jpg'));
     assert.deepEqual(helper.getScreenshotQueue(), paths.slice(2));
-    assert.equal(fs.existsSync(paths[0]), false, 'oldest deleted');
-    assert.equal(fs.existsSync(paths[1]), false, 'second-oldest deleted');
-    for (const p of paths.slice(2)) assert.ok(fs.existsSync(p), 'newest five kept');
+    assert.equal(vol.isVolatileImage(paths[0]), false, 'oldest dropped');
+    assert.equal(vol.isVolatileImage(paths[1]), false, 'second-oldest dropped');
+    for (const p of paths.slice(2)) assert.ok(vol.isVolatileImage(p), 'newest five kept');
     helper.clearQueues();
   });
 
@@ -82,7 +84,7 @@ describe('external images join the screenshot queue', () => {
     assert.deepEqual(helper.getScreenshotQueue(), []);
     for (let i = 0; i < 6; i++) await helper.addExternalImage(JPEG, 'jpg');
     assert.equal(helper.getExtraScreenshotQueue().length, 5, 'extra queue capped too');
-    assert.equal(fs.existsSync(p), false);
+    assert.equal(vol.isVolatileImage(p), false);
     helper.clearQueues();
   });
 
@@ -107,4 +109,18 @@ describe('external images join the screenshot queue', () => {
     assert.deepEqual(helper.getScreenshotQueue(), [a, c]);
     helper.clearQueues();
   });
+});
+
+test('disk-trace: an external image is never written (a full disk cannot leak or lose it)', async () => {
+  const helper = new ScreenshotHelper('queue');
+  const shotDir = path.join(userDataDir, 'screenshots');
+  const writes = [];
+  const real = fs.promises.writeFile;
+  fs.promises.writeFile = async (p, ...rest) => { writes.push(String(p)); throw new Error('ENOSPC'); };
+  try {
+    const p = await helper.addExternalImage(JPEG, 'jpg'); // would have rejected with ENOSPC when it wrote a file
+    assert.deepEqual(writes, [], 'no write attempted');
+    assert.deepEqual(helper.getScreenshotQueue(), [p]);
+    assert.equal(fs.existsSync(shotDir), false, 'the screenshots directory is never even created');
+  } finally { fs.promises.writeFile = real; helper.clearQueues(); }
 });

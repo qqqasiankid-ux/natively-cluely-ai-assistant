@@ -17,12 +17,9 @@ import {
   Keyboard,
   Lightbulb,
   List,
-  KeyRound,
-  Lock,
   MessageSquare,
   Mic,
   MicOff,
-  MonitorOff,
   Pencil,
   Quote,
   RefreshCw,
@@ -40,6 +37,7 @@ import { resumedChatMessages, resumedDirectHistory } from '../lib/resumedChat.mj
 
 import type { SkillSummary } from '../types/electron';
 import { copyText } from '../lib/copyText';
+import { brandOrNeutral } from '../lib/brandLabel.ts';
 
 function SkillPicker({
   skills,
@@ -344,6 +342,7 @@ import {
   DIRECT_ASSIST_OPEN_PROVIDERS,
   directAssistFailureText,
   directAssistNoticeView,
+  ownStopFailure,
   liveAnswerStopFailure,
   type DirectAssistAnswerFailure,
   type DirectAssistFallbackHop,
@@ -491,9 +490,6 @@ import {
   type AudioWarningState,
 } from './overlay/audioWarningSlots.mjs';
 import { audioBannerId, pickOverlayBanners } from './overlay/overlayBannerSlots.mjs';
-import { MarkdownImage } from './MarkdownImage';
-import { proStandDownCopy } from './overlay/proStandDownCopy.mjs';
-import { ownKeyRefusedCopy } from './overlay/ownKeyRefusedCopy.mjs';
 import { forgetSettledSttOutages, sttReconnectingKey, sttStoppedKey } from './overlay/sttBannerKeys.mjs';
 
 // ── Streaming-height headroom buffer (native OS window resize during token
@@ -1512,6 +1508,27 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
   const [skillPickerIndex, setSkillPickerIndex] = useState(0);
   const { shortcuts, isShortcutPressed, conflicts: shortcutConflicts, globalShortcutsEnabled } = useShortcuts();
   const [messages, setMessages] = useState<Message[]>([]);
+  // Renderer-crash recovery (gate 4): main can survive a renderer crash and
+  // reload it, but the reloaded renderer starts with an empty chat. One pull on
+  // mount restores the answers that were on screen, from MAIN's cache — not from
+  // renderer memory, which is what crashed. No-op outside a running meeting.
+  const restoredAnswersPulledRef = useRef(false);
+  useEffect(() => {
+    if (restoredAnswersPulledRef.current) return;
+    restoredAnswersPulledRef.current = true;
+    let cancelled = false;
+    window.electronAPI?.getRestorableAnswers?.()
+      .then((rows) => {
+        if (cancelled || !rows?.length) return;
+        setMessages((prev) => prev.length > 0 ? prev : rows.map((row) => ({
+          id: genMessageId(),
+          role: 'system',
+          text: row.answer,
+        })));
+      })
+      .catch(() => { /* a crash-recovery pull must never break the renderer */ });
+    return () => { cancelled = true; };
+  }, []);
   // Keep chat history visible once an answer lands until explicit clear / session reset.
   const [answerPanelPinned, setAnswerPanelPinned] = useState(false);
   const answerPanelPinnedRef = useRef(false);
@@ -1545,16 +1562,6 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
   // sharing (premium/electron/autoAnswer/autoAnswerAccess.ts). Main sends
   // this once at meeting start; the close holds for the meeting.
   const [autoAnswerAccessNotice, setAutoAnswerAccessNotice] = useState(false);
-  // Without Pro a Pro mode was switched off, or the trial's end deleted the
-  // résumé (main: services/proStandDownNotice.ts). Sent when it happens and at
-  // every meeting start until closed; main forgets it once Pro is back.
-  const [proStandDown, setProStandDown] = useState<{ modeName: string | null; pack: 'ai' | 'stt' | 'both' | null; removedResume: boolean; removedJd: boolean } | null>(null);
-  // One of the user's own AI keys was refused for good (main: LLMHelper.onOwnKeyRefused,
-  // once per key). Held until closed; a later refusal replaces it.
-  const [ownKeyRefused, setOwnKeyRefused] = useState<{ provider: 'gemini' | 'groq' | 'openai' | 'deepseek' | 'claude'; reason: 'no_credit' | 'invalid' } | null>(null);
-  // #630: the screen was mirrored, so Natively stayed hidden; told once it
-  // ends, when only the user can see it (presentationMirrorGuard.ts).
-  const [mirrorNotice, setMirrorNotice] = useState<'shown-after-mirror' | 'shown-while-mirrored' | null>(null);
   // A local model is slower than speech (main: `behind` on stt-status,
   // 2026-11-09). Its text still comes, later and later, so it is advice with a
   // close, said once per meeting; it used to count as a reconnect and flash
@@ -2507,10 +2514,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
   }, []);
 
   // Glass and modern keep a dark panel under the light app theme; default and
-  // lavender follow the app. Text drawn ON the panel (message rows, inline
-  // code, quotes, answer labels) goes by this, not by isLightTheme: under the
-  // light app theme glass and modern painted near-black text on their dark
-  // panel (support report, 2026-11-30).
+  // lavender follow the app.
   const isLightSurface = interfaceThemeSurface(interfaceTheme, isLightTheme ? 'light' : 'dark') === 'light';
   // Lavender's code sits in a well of its own glass (2026-10-30), light or
   // dark with the app (2026-10-31), so it takes the matching code theme.
@@ -2561,7 +2565,6 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
   const mdComponents = useMemo(
     () => ({
       standard: {
-        img: MarkdownImage,
         p: ({ node, ...props }: any) => (
           <p className="mb-[2.5px] last:mb-0 leading-[1.45] text-[14px] whitespace-pre-wrap" {...props} />
         ),
@@ -2603,7 +2606,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
           }
           return (
             <code
-              className={`overlay-inline-code-surface rounded px-1 py-0.5 text-[13px] font-mono ${isLightSurface ? 'text-slate-800' : ''}`}
+              className={`overlay-inline-code-surface rounded px-1 py-0.5 text-[13px] font-mono ${isLightTheme ? 'text-slate-800' : ''}`}
               {...props}
             >
               {children}
@@ -2620,7 +2623,6 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
         ),
       },
       codeText: {
-        img: MarkdownImage,
         p: ({ node, ...props }: any) => (
           <p className="mb-[2.5px] last:mb-0 leading-[1.45] whitespace-pre-wrap text-[14px]" {...props} />
         ),
@@ -2654,7 +2656,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
         ),
         blockquote: ({ node, ...props }: any) => (
           <blockquote
-            className={`border-l-2 pl-3 italic my-1 ${isLightSurface ? 'border-slate-300 text-slate-600' : 'border-slate-700 text-slate-400'}`}
+            className={`border-l-2 pl-3 italic my-1 ${isLightTheme ? 'border-slate-300 text-slate-600' : 'border-slate-700 text-slate-400'}`}
             {...props}
           />
         ),
@@ -2668,7 +2670,6 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
         ),
       },
       whatToAnswerText: {
-        img: MarkdownImage,
         p: ({ node, ...props }: any) => <p className="mb-[2.5px] last:mb-0 leading-[1.45] text-[14px] whitespace-pre-wrap" {...props} />,
         strong: ({ node, ...props }: any) => (
           <strong
@@ -2691,7 +2692,6 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
         li: ({ node, ...props }: any) => <li className="pl-1 mb-[2.5px] last:mb-0 leading-[1.45] text-[14px]" {...props} />,
       },
       recapText: {
-        img: MarkdownImage,
         p: ({ node, ...props }: any) => <p className="mb-[2.5px] last:mb-0 leading-[1.45] text-[14px] whitespace-pre-wrap" {...props} />,
         strong: ({ node, ...props }: any) => (
           <strong
@@ -2703,7 +2703,6 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
         li: ({ node, ...props }: any) => <li className="pl-1 mb-[2.5px] last:mb-0 leading-[1.45] text-[14px]" {...props} />,
       },
       followUpQuestionsText: {
-        img: MarkdownImage,
         p: ({ node, ...props }: any) => <p className="mb-[2.5px] last:mb-0 leading-[1.45] text-[14px] whitespace-pre-wrap" {...props} />,
         strong: ({ node, ...props }: any) => (
           <strong
@@ -2716,7 +2715,6 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
         li: ({ node, ...props }: any) => <li className="pl-1 mb-[2.5px] last:mb-0 leading-[1.45] text-[14px]" {...props} />,
       },
       shortenText: {
-        img: MarkdownImage,
         p: ({ node, ...props }: any) => <p className="mb-[2.5px] last:mb-0 leading-[1.45] text-[14px] whitespace-pre-wrap" {...props} />,
         strong: ({ node, ...props }: any) => (
           <strong
@@ -2728,7 +2726,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
         li: ({ node, ...props }: any) => <li className="pl-1 mb-[2.5px] last:mb-0 leading-[1.45] text-[14px]" {...props} />,
       },
     }),
-    [isLightSurface],
+    [isLightTheme],
   );
 
   // ── Code-expansion spring ────────────────────────────────────────────────
@@ -5698,25 +5696,11 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     const offReset = window.electronAPI?.onSessionReset?.(() => { setPackEndedReason(null); setAutoAnswerAccessNotice(false); });
     // Hours added mid-meeting (a top-up adds them to the same key) bring Pro
     // back; the notice goes with it rather than staying until the next meeting.
-    const offLicence = window.electronAPI?.onLicenseStatusChanged?.(({ isPremium }) => { if (isPremium) { setPackEndedReason(null); setAutoAnswerAccessNotice(false); setProStandDown(null); } });
+    const offLicence = window.electronAPI?.onLicenseStatusChanged?.(({ isPremium }) => { if (isPremium) { setPackEndedReason(null); setAutoAnswerAccessNotice(false); } });
     // The clock saw the hours come back (also when a lifetime licence kept Pro
     // on, so no licence change arrives).
     const offRenewed = window.electronAPI?.onPackRenewed?.(() => setPackEndedReason(null));
-    const offStandDown = window.electronAPI?.onProStandDownNotice?.((notice) => setProStandDown(notice));
-    const offKeyRefused = window.electronAPI?.onOwnKeyRefused?.((info) => setOwnKeyRefused(info));
-    return () => { offEnded?.(); offAutoAnswerAccess?.(); offReset?.(); offLicence?.(); offRenewed?.(); offStandDown?.(); offKeyRefused?.(); };
-  }, []);
-
-  useEffect(() => {
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    const off = window.electronAPI?.onMirrorNotice?.((kind) => {
-      setMirrorNotice(kind);
-      if (timer) clearTimeout(timer);
-      // It describes a moment that has passed: gone after 20 s, like the
-      // page-capture notice.
-      timer = setTimeout(() => setMirrorNotice(null), 20_000);
-    });
-    return () => { off?.(); if (timer) clearTimeout(timer); };
+    return () => { offEnded?.(); offAutoAnswerAccess?.(); offReset?.(); offLicence?.(); offRenewed?.(); };
   }, []);
 
   // Session Reset Listener - Clears UI when a NEW meeting starts
@@ -9078,11 +9062,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
         // An answer Natively stopped itself — at the length limit, or because it
         // began repeating — says so under the text (2026-10-04). Attached
         // before either finalize path; both keep the row's other fields.
-        // Since 2026-11-29 also a provider that broke off mid-answer, as the
-        // live answer path already does: main sent `incomplete` with
-        // provider_failed_after_first_token and ownStopFailure had no words for
-        // it, so a Gemini answer cut mid-sentence ended with no notice at all.
-        const ownStop = data?.incomplete ? liveAnswerStopFailure(data.incompleteReason) : null;
+        const ownStop = data?.incomplete ? ownStopFailure(data.incompleteReason) : null;
         if (ownStop && pendingMsgIdSnapshot != null) {
           setMessages((prev) => prev.map((m) => (m.id === pendingMsgIdSnapshot ? { ...m, failure: ownStop } : m)));
         }
@@ -10147,8 +10127,8 @@ Provide only the answer, nothing else.`;
   // other deps so its inclusion is mostly defensive.
   const renderMessageText = useCallback(
     (msg: Message) => {
-      const labelColorClass = isLightSurface ? 'text-slate-500' : 'text-slate-400';
-      const headerBorderClass = isLightSurface ? 'border-b pb-1.5 border-black/5' : 'border-b pb-1.5 border-white/5';
+      const labelColorClass = isLightTheme ? 'text-slate-500' : 'text-slate-400';
+      const headerBorderClass = isLightTheme ? 'border-b pb-1.5 border-black/5' : 'border-b pb-1.5 border-white/5';
 
       // ── Imperative streaming short-circuit ──────────────────────────────
       // While the message is mid-stream, render a plain div with a ref so
@@ -10731,7 +10711,7 @@ Provide only the answer, nothing else.`;
     // diagramsEnabled: flipping the switch must re-dispatch every row (a
     // Mermaid block is a diagram card when on, a code card when off).
     // handleDiagramRepaired is stable ([]).
-    [isLightTheme, isLightSurface, mdComponents, appearance, t, diagramsEnabled, handleDiagramRepaired, handleDiagramLayout, interfaceTheme],
+    [isLightTheme, mdComponents, appearance, t, diagramsEnabled, handleDiagramRepaired, handleDiagramLayout, interfaceTheme],
   );
 
   // We use a ref to hold the latest handlers to avoid re-binding the event listener on every render
@@ -11394,11 +11374,7 @@ Provide only the answer, nothing else.`;
         return;
       }
       if (editLetter) {
-        // Issue #758: code selected in an answer. The overlay is never focused
-        // on Windows, but the selection is still there to read; Chromium leaves
-        // the code blocks' user-select:none line numbers out of the text.
-        const pageSelection = editLetter === 'c' ? window.getSelection()?.toString() ?? '' : '';
-        const next = editCommand({ value: inputValueRef.current, allSelected: stealthAllSelectedRef.current }, editLetter, pageSelection);
+        const next = editCommand({ value: inputValueRef.current, allSelected: stealthAllSelectedRef.current }, editLetter);
         if (next.copy !== undefined) window.electronAPI.stealthWriteClipboard?.(next.copy).catch(() => {});
         markStealthAllSelected(next.allSelected);
         if (next.value !== inputValueRef.current) setInputValue(next.value);
@@ -11715,8 +11691,8 @@ Provide only the answer, nothing else.`;
       sttUserStatus === 'failed' || sttUserStatus === 'reconnecting' ? sttUserError : '',
       sttInterviewerStatus === 'failed' || sttInterviewerStatus === 'reconnecting' ? sttInterviewerError : '',
     ]);
-    if (cause === 'secure-connection') return t('Antivirus HTTPS scanning or a network filter is intercepting the connection. Allow Natively in your antivirus, or turn off its HTTPS scanning for Natively.');
-    if (cause === 'unreachable') return t('Natively cannot reach the transcription service. Check your internet connection, and allow Natively in your firewall and antivirus.');
+    if (cause === 'secure-connection') return t('Antivirus HTTPS scanning or a network filter is intercepting the connection. Allow ' + brandOrNeutral('Natively') + ' in your antivirus, or turn off its HTTPS scanning for ' + brandOrNeutral('Natively') + '.');
+    if (cause === 'unreachable') return t(brandOrNeutral('Natively') + ' cannot reach the transcription service. Check your internet connection, and allow ' + brandOrNeutral('Natively') + ' in your firewall and antivirus.');
     return null;
   })();
   // An on-device model has no key and no provider to check (issue #707: a
@@ -11753,7 +11729,7 @@ Provide only the answer, nothing else.`;
           kind: 'pack',
           title: packEndedReason === 'hours_used' ? t('Your pack hours are used up') : t('Your pack has ended'),
           message: sttFailed
-            ? t('Natively transcription has stopped. Add hours or choose a plan in Plans & Billing.')
+            ? t(brandOrNeutral('Natively') + ' transcription has stopped. Add hours or choose a plan in Plans & Billing.')
             : t('What the pack included has stopped. Add hours or choose a plan in Plans & Billing.'),
           settingsTab: 'plans',
           action: t('Add hours'),
@@ -11816,8 +11792,6 @@ Provide only the answer, nothing else.`;
   // The audio banner that stands in for "Transcription Stopped" takes its rank,
   // so the cap never holds both back.
   const audioBannerSlotId = audioBannerId(audioWarningSeverity(systemAudioWarning), audioFailureBannerActive && sttFailed);
-  const proStandDownBanner = proStandDownCopy(proStandDown, t);
-  const ownKeyRefusedBanner = ownKeyRefusedCopy(ownKeyRefused, t);
   const bannerSlots = pickOverlayBanners({
     [audioBannerSlotId]: !!systemAudioWarning,
     'stt-error': sttStatusBannerOpen && sttStatusBanner?.tone === 'error',
@@ -11827,9 +11801,6 @@ Provide only the answer, nothing else.`;
     guide: overlayGuide.wants,
     trial: !!trial.banner,
     'auto-answer-access': autoAnswerAccessNotice,
-    'pro-stand-down': proStandDownBanner !== null,
-    'own-key-refused': ownKeyRefusedBanner !== null,
-    'mirror-notice': mirrorNotice !== null,
     'auto-stop': autoStop.stopsAt !== null,
     'last-time': !!lastTime.recap,
     'capture-fallback': !!captureFallback,
@@ -12272,7 +12243,7 @@ Provide only the answer, nothing else.`;
                                   : t('Open macOS Screen Recording privacy settings')
                                 : warningAction.type === 'mic-privacy'
                                 ? t('Open Windows microphone privacy settings')
-                                : t('Open Natively audio settings')
+                                : t('Open ' + brandOrNeutral('Natively') + ' audio settings')
                             }
                           >
                             {deepLinkUrl
@@ -12397,7 +12368,7 @@ Provide only the answer, nothing else.`;
                   tone="warning"
                   icon={<Sparkles strokeWidth={2.2} />}
                   title={t('Auto Answer is paused')}
-                  message={t('Auto Answer is now part of Natively Pro. Keep it free by sharing meeting transcripts to improve it, or get Pro.')}
+                  message={t('Auto Answer is now part of ' + brandOrNeutral('Natively Pro', 'Pro') + '. Keep it free by sharing meeting transcripts to improve it, or get Pro.')}
                   onDismiss={() => setAutoAnswerAccessNotice(false)}
                   dismissLabel={t('Dismiss')}
                   actions={
@@ -12405,73 +12376,6 @@ Provide only the answer, nothing else.`;
                       {t('Choose')}
                     </OverlayBannerButton>
                   }
-                />
-              )}
-              </ChromeFold>
-
-              {/* Without Pro a Pro mode was switched off, or the trial's end
-                  deleted the résumé (overlay/proStandDownCopy.mjs). Closing or
-                  acting on it tells main, which stops sending it. */}
-              <ChromeFold show={proStandDownBanner !== null && bannerSlots.has('pro-stand-down')} overlayVisible={isExpanded} requestHeightMotion={requestChromeHeightMotion} innerClassName="pt-3 pb-1" testId="fold-pro-stand-down">
-              {proStandDownBanner && (
-                <OverlayBanner
-                  className="mx-4"
-                  tone="warning"
-                  icon={<Lock strokeWidth={2.2} />}
-                  title={proStandDownBanner.title}
-                  message={proStandDownBanner.message}
-                  onDismiss={() => { setProStandDown(null); window.electronAPI?.proStandDownNoticeSeen?.()?.catch?.(() => {}); }}
-                  dismissLabel={t('Dismiss')}
-                  actions={
-                    <OverlayBannerButton variant="primary" onClick={() => { setProStandDown(null); window.electronAPI?.proStandDownNoticeSeen?.()?.catch?.(() => {}); window.electronAPI?.openSettingsTab?.(proStandDownBanner.tab); }}>
-                      {proStandDownBanner.action}
-                    </OverlayBannerButton>
-                  }
-                />
-              )}
-              </ChromeFold>
-
-              {/* One of the user's own AI keys is invalid or out of credit
-                  (overlay/ownKeyRefusedCopy.mjs). The app skips it; this says
-                  which and why, once per key. */}
-              <ChromeFold show={ownKeyRefusedBanner !== null && bannerSlots.has('own-key-refused')} overlayVisible={isExpanded} requestHeightMotion={requestChromeHeightMotion} innerClassName="pt-3 pb-1" testId="fold-own-key-refused">
-              {ownKeyRefusedBanner && (
-                <OverlayBanner
-                  className="mx-4"
-                  tone="warning"
-                  icon={<KeyRound strokeWidth={2.2} />}
-                  title={ownKeyRefusedBanner.title}
-                  message={ownKeyRefusedBanner.message}
-                  onDismiss={() => setOwnKeyRefused(null)}
-                  dismissLabel={t('Dismiss')}
-                  actions={
-                    <OverlayBannerButton variant="primary" onClick={() => { setOwnKeyRefused(null); window.electronAPI?.openSettingsTab?.(ownKeyRefusedBanner.tab); }}>
-                      {ownKeyRefusedBanner.action}
-                    </OverlayBannerButton>
-                  }
-                />
-              )}
-              </ChromeFold>
-
-              {/* #630, the screen mirrored to a projector or another display:
-                  - shown-after-mirror: Natively hid itself during the mirror and
-                    is back now it ended. Only after it ends: during it, the
-                    notice would be on the shared screen too.
-                  - shown-while-mirrored: the user pressed Toggle Visibility
-                    while mirrored, so Natively is on the shared screen anyway.
-                    Say so, and how to hide it again. */}
-              <ChromeFold show={mirrorNotice !== null && bannerSlots.has('mirror-notice')} overlayVisible={isExpanded} requestHeightMotion={requestChromeHeightMotion} innerClassName="pt-3 pb-1" testId="fold-mirror-notice">
-              {mirrorNotice && (
-                <OverlayBanner
-                  className="mx-4"
-                  tone="warning"
-                  icon={<MonitorOff strokeWidth={2.2} />}
-                  title={mirrorNotice === 'shown-while-mirrored' ? t('Your screen is mirrored') : t('Hidden while your screen was mirrored')}
-                  message={mirrorNotice === 'shown-while-mirrored'
-                    ? `${t('Natively is showing on the other display too. To hide it, press')} ${(shortcuts.toggleVisibility ?? []).join(isMac ? '' : '+')}.`
-                    : t('A mirrored display shows everything on your screen, so Natively stayed off both. To keep it on your own screen while you present, extend your desktop instead.')}
-                  onDismiss={() => setMirrorNotice(null)}
-                  dismissLabel={t('Dismiss')}
                 />
               )}
               </ChromeFold>
@@ -12634,7 +12538,7 @@ Provide only the answer, nothing else.`;
                     the existing key, which has shipped ja/ru translations.
                   */
                   title={t('Accessibility Access Needed')}
-                  message={t('Stealth typing needs Accessibility access. Grant it in System Settings, then restart Natively.')}
+                  message={t('Stealth typing needs Accessibility access. Grant it in System Settings, then restart ' + brandOrNeutral('Natively') + '.')}
                   onDismiss={() => setStealthPermissionMissing(false)}
                   dismissLabel={t('Dismiss')}
                   dismissButtonProps={{ 'data-stealth-ignore': 'true' }}
@@ -12684,7 +12588,7 @@ Provide only the answer, nothing else.`;
                   className="mx-4"
                   data-stealth-ignore="true"
                   title={t('Stealth Typing Blocked')}
-                  message={t('Windows did not let Natively capture typing. This is usually security software blocking the keyboard hook. Allow Natively there, then try again.')}
+                  message={t('Windows did not let ' + brandOrNeutral('Natively') + ' capture typing. This is usually security software blocking the keyboard hook. Allow ' + brandOrNeutral('Natively') + ' there, then try again.')}
                   onDismiss={() => setStealthPermissionMissing(false)}
                   dismissLabel={t('Dismiss')}
                   dismissButtonProps={{ 'data-stealth-ignore': 'true' }}
@@ -12793,7 +12697,7 @@ Provide only the answer, nothing else.`;
                     <MessageRow
                       key={msg.id}
                       msg={msg}
-                      isLightTheme={isLightSurface}
+                      isLightTheme={isLightTheme}
                       isLavenderTheme={isLavenderTheme}
                       appearance={appearance}
                       renderMessageText={renderMessageText}
@@ -13519,17 +13423,13 @@ Provide only the answer, nothing else.`;
                           // raw id reads `agentrouter/claude-opus-5` and the 16-char
                           // chip would show only "agentrouter/clau". Same rule.
                           if (m.startsWith('agentrouter/')) return gatewayModelLabel(m);
-                          // OpenCode: one prefix over a bare vendor id, so the raw
-                          // id reads `opencode/claude-sonnet-5` and the 16-char chip
-                          // would show only "opencode/claude". Same rule.
-                          if (m.startsWith('opencode/')) return gatewayModelLabel(m);
                           // The managed route. LLMHelper.getCurrentModelDisplayName()
                           // returns the id verbatim for it, so the displayName branch
                           // below cannot name it and the chip fell through to `return m`
                           // and rendered a lowercase "natively" — the one label a trial
                           // user sees for the whole trial. 'Natively API' is what the
                           // model picker and every settings row already call it.
-                          if (m === 'natively') return 'Natively API';
+                          if (m === 'natively') return brandOrNeutral('Natively API', 'Managed API');
                           // For everything else, prefer the authoritative
                           // displayName from `getCurrentLlmConfig` (handles
                           // custom-provider UUIDs and any future model aliases

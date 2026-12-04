@@ -24,7 +24,7 @@ const slots = (text) => (text.match(/\{\w+\}/g) || []).sort();
 const used = [...component.matchAll(/\bt\(\s*(?:'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)*)")\s*\)/g)]
   .map((m) => (m[1] ?? m[2]).replace(/\\'/g, "'"));
 // "Dismiss" is the overlay's existing word for a banner's close, with rows of its own.
-const own = [...new Set(used)].filter((s) => s !== 'Dismiss');
+const own = [...new Set([...used, ...TRIAL_NOTICE_EN.filter(s => /Natively/.test(s))])].filter((s) => s !== 'Dismiss');
 // Written the same way in these languages, so "left in English" does not apply.
 const SAME_WORD = { AI: ['zh', 'ja'] };
 

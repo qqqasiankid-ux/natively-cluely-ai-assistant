@@ -71,6 +71,10 @@ export function createRealProbes(opts: RealProbeOptions = {}): DiagnosisProbes {
       const done = (r: TlsResult) => { if (!settled) { settled = true; resolve(r); } };
       let socket: nodeTls.TLSSocket;
       try {
+        // SECURITY: rejectUnauthorized:false is deliberate and safe ONLY because this socket is a
+        // diagnostic handshake: we read socket.authorized/authorizationError ourselves, never
+        // write a byte to it, and destroy it on secureConnect. No credential or payload may ever
+        // be sent on this socket (pinned by a test). Do not reuse this for real traffic.
         socket = nodeTls.connect({ host, port, servername: host, ...(ca ? { ca } : {}), rejectUnauthorized: false, timeout });
       } catch (e) { return done({ ok: false, code: codeFrom(e) }); }
       socket.once('secureConnect', () => {
@@ -99,6 +103,9 @@ export function createRealProbes(opts: RealProbeOptions = {}): DiagnosisProbes {
       if (urls.length === 0) return { ok: false, unknown: true };
       const results = await Promise.all(urls.map((u) => new Promise<{ ok: boolean; serverTime?: number }>((resolve) => {
         try {
+          // SECURITY: unverified TLS is acceptable only because this is a bodiless HEAD to a public
+          // connectivity-check URL with no headers beyond the defaults (no key, cookie or auth),
+          // used for reachability + the server clock. Pinned by a test; never add a header or body.
           const req = nodeHttps.request(u, { method: 'HEAD', rejectUnauthorized: false, timeout }, (res) => {
             const t = Date.parse(String(res.headers.date ?? ''));
             res.resume();

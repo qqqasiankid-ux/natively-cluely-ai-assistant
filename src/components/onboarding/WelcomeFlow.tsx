@@ -49,6 +49,13 @@ export const WelcomeFlow: React.FC<Props> = ({ onDone }) => {
     stageEvent('tour', 'completed');
     onDone();
   };
+  // First-run BYOK path: open AI Providers, then leave the welcome. The launcher
+  // (and the permissions card) remain underneath.
+  const openOwnKeys = () => {
+    stageEvent('welcome', 'completed');
+    window.electronAPI?.openSettingsTab?.('ai-providers');
+    onDone();
+  };
 
   return (
     <WelcomeFrame t={t}>
@@ -68,7 +75,7 @@ export const WelcomeFlow: React.FC<Props> = ({ onDone }) => {
             className="h-full w-full flex"
           >
             {step === 'welcome'
-              ? <WelcomeLeft onGetStarted={startTour} />
+              ? <WelcomeLeft onGetStarted={startTour} onUseOwnKeys={openOwnKeys} />
               : <TourLeft tour={tour} onDone={finishTour} />}
           </motion.div>
         </AnimatePresence>

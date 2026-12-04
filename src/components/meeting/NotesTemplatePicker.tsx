@@ -2,6 +2,7 @@ import React, { useEffect, useId, useRef, useState } from 'react';
 import { ChevronDown, Check } from 'lucide-react';
 import { LiquidGlassButton } from '../../ui-components/LiquidGlassButton';
 import type { TemplateOption } from './notesFeedback';
+import { brandOrNeutral } from '../../lib/brandLabel.ts';
 
 /** The dropdown snippet's --dropdown-close-dur (index.css). */
 const MENU_CLOSE_MS = 150;
@@ -129,7 +130,7 @@ export const NotesTemplatePicker: React.FC<{
                                 : 'hover:bg-white/[0.06] focus-visible:bg-white/[0.06]'}`}
                         >
                             <span className="flex-1 min-w-0 truncate">{opt.name}</span>
-                            {gated && <span className="shrink-0 text-[11px] text-text-tertiary">{t('Needs Natively Pro')}</span>}
+                            {gated && <span className="shrink-0 text-[11px] text-text-tertiary">{t('Needs ' + brandOrNeutral('Natively Pro', 'Pro'))}</span>}
                             {opt.current && <Check className="w-3 h-3 shrink-0 opacity-70" strokeWidth={2.5} aria-hidden="true" />}
                         </button>
                     );

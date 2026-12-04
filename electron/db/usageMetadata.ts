@@ -1,10 +1,8 @@
 /*
  * ai_interactions.metadata_json, read and written in one place.
  *
- * It used to hold only a bare JSON array (a usage entry's `items`, or a
- * follow-up-questions answer array). An entry with screenshot previews needs a
- * second field, so those rows store an object: { items?, images? }. Rows without
- * previews keep the bare-array form, so everything already saved reads as before.
+ * Only text metadata is stored. Screenshot previews stay out of SQLite; legacy
+ * { items?, images? } rows remain readable for backwards compatibility.
  */
 
 const isPreviewUrl = (value: unknown): value is string =>
@@ -15,8 +13,7 @@ export function encodeUsageMetadata(usage: { type?: string; answer?: unknown; it
     let items: unknown[] | undefined;
     if (Array.isArray(usage.items)) items = usage.items;
     else if (usage.type === 'followup_questions' && Array.isArray(usage.answer)) items = usage.answer;
-    const images = Array.isArray(usage.images) ? usage.images.filter(isPreviewUrl) : [];
-    if (images.length > 0) return JSON.stringify(items ? { items, images } : { images });
+    // Screenshots are volatile; `images` is intentionally never persisted.
     return items ? JSON.stringify(items) : null;
 }
 

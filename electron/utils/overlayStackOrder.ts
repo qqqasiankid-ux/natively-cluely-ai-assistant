@@ -3,7 +3,7 @@
 //
 // There the three are independent always-on-top windows in one band, so the
 // one raised last is in front. The overlay is raised repeatedly on purpose
-// (setAlwaysOnTop(true, 'screen-saver') on blur and around every show, to get
+// (setAlwaysOnTop(true, 'floating') on blur and around every show, to get
 // back above a screen-share surface), and nothing raised the pill or toggle
 // after it. The toggle's window overlaps the overlay's top-right corner, so
 // with the overlay in front part of its button stops taking clicks.

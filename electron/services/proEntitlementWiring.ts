@@ -18,6 +18,15 @@ import {
   type ReconcilerStatus,
 } from './ProEntitlementReconciler';
 
+function undetectableMode(): boolean {
+  try {
+    const { SettingsManager } = require('./SettingsManager') as typeof import('./SettingsManager');
+    return SettingsManager.getInstance().get('isUndetectable') === true;
+  } catch {
+    return false;
+  }
+}
+
 const API_BASE = nativelyApiBase();
 
 type Reconciler = ReturnType<typeof createProEntitlementReconciler>;
@@ -44,7 +53,7 @@ function broadcast(channel: string, payload: unknown): void {
 
 async function fetchPlan(key: string): Promise<PlanAnswer> {
   const res = await fetch(`${API_BASE}/v1/usage`, {
-    headers: { 'x-natively-key': key },
+    headers: { [undetectableMode() ? 'x-app-key' : 'x-natively-key']: key },
     signal: AbortSignal.timeout(8000),
   });
   if (res.status >= 200 && res.status < 300) {

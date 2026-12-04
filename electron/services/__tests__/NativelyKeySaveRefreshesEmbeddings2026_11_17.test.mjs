@@ -1,7 +1,7 @@
 // Saving a new Natively key must reach the EMBEDDER, not only chat and STT.
 //
 // NativelyEmbeddingProvider captures its key when it is built. Before this fix
-// `set-natively-api-key` re-pointed LLMHelper, the model and STT, but never
+// `set-app-api-key` re-pointed LLMHelper, the model and STT, but never
 // re-initialised RAGManager's EmbeddingPipeline. On 2026-11-16 an Ultra
 // customer upgraded mid-meeting: the Pro key was cancelled, the Ultra key was
 // pasted, chat moved to it — and /v1/embed kept sending the cancelled key and
@@ -93,11 +93,11 @@ before(() => {
   credentials.setNativelyApiKey(OLD_KEY);
 });
 
-describe('set-natively-api-key re-points the embedder at the new key', () => {
+describe('set-app-api-key re-points the embedder at the new key', () => {
   test('the embedding pipeline is re-initialised with the key just saved', async () => {
-    assert.ok(handlers.has('set-natively-api-key'), 'set-natively-api-key must be registered');
+    assert.ok(handlers.has('set-app-api-key'), 'set-app-api-key must be registered');
     embeddingInits.length = 0;
-    await handlers.get('set-natively-api-key')({}, NEW_KEY);
+    await handlers.get('set-app-api-key')({}, NEW_KEY);
     assert.ok(embeddingInits.length >= 1, 'saving a Natively key must re-initialise embeddings; it did not');
     const last = embeddingInits[embeddingInits.length - 1];
     assert.equal(

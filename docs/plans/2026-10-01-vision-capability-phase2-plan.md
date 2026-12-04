@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Natively uses what OpenRouter publishes about each model (its `input_modalities`) to decide whether a selected OpenRouter model gets a screenshot. A text-only OpenRouter model stops being handed screenshots it would reject, and the answer is kept in a saved capability cache that later phases build on.
+**Goal:** Vexl uses what OpenRouter publishes about each model (its `input_modalities`) to decide whether a selected OpenRouter model gets a screenshot. A text-only OpenRouter model stops being handed screenshots it would reject, and the answer is kept in a saved capability cache that later phases build on.
 
 **Architecture:** A new `VisionCapabilityStore` (one instance on `globalThis`, like `ProviderPerformanceStore`) holds provider-published answers keyed by provider + base URL + wire model. It is in-memory until `main` points it at `userData/vision-capabilities.json`. A pure parser turns OpenRouter's `/models` response into answers. LLMHelper refreshes them in the background when an OpenRouter model is selected (at startup too, via `setModel`), and Settings' Refresh writes them as well. The resolver consults them for `openrouter`, and every OpenRouter screenshot site follows.
 
@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- Natively ships on macOS and Windows. No OS-specific code. File paths only via `app.getPath('userData')` + `path.join`. Writes use tmp + rename (Windows rename replaces the target in Node).
+- Vexl ships on macOS and Windows. No OS-specific code. File paths only via `app.getPath('userData')` + `path.join`. Writes use tmp + rename (Windows rename replaces the target in Node).
 - A screenshot is never sent blind. Provider data may turn "unknown" into "no" only where the provider's own catalogue says so. A missing or failed fetch never counts as "no".
 - OpenRouter's `input_modalities` is trusted both ways: OpenRouter rejects images sent to models it lists as text-only ("No endpoints found that support image input").
 - Tests never touch the disk unless they inject a store with a temp path. The store is in-memory until `configureVisionCapabilityStore` is called, which only `main` does.
@@ -604,7 +604,7 @@ function helper(state = {}) {
     ollamaModel: '', ollamaVisionCache: new Map(), ninerouterVisionModels: new Set(),
     isLocalOnlyMode: false, isProviderDisabled: () => false, modelVersionManager: { getAllVisionTiers: () => [] }, visionHealth: new Map(),
     codexCliConfig: { enabled: false }, isCodexAvailable: () => false, antigravityFallbackModel: () => null,
-    hasNatively: () => false, ...state,
+    hasVexl: () => false, ...state,
   });
   return h;
 }

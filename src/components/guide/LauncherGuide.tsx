@@ -11,6 +11,7 @@ import { GuideCard } from './GuideCard';
 import { GuideGlass } from './GuideGlass';
 import { LiquidGlassButton } from '../../ui-components/LiquidGlassButton';
 import { guideOn, useAnchorRect, useGuide } from './useGuide';
+import { brandOrNeutral } from '../../lib/brandLabel.ts';
 
 /** The control each launcher-side step points at (Settings opens in this window). */
 const STEP_ANCHOR: Partial<Record<string, string>> = {
@@ -146,8 +147,8 @@ export const LauncherGuide: React.FC<Props> = ({ onOpenSettings, onOpenMeeting, 
         stepId="start"
         title={tr('Start your first meeting.')}
         body={coverage === 'plan'
-          ? tr('Your plan covers it. Start now: the Natively demo plays in your browser so you can watch it work.')
-          : tr('Your free trial covers it. Start now: the Natively demo plays in your browser so you can watch it work.')}
+          ? tr('Your plan covers it. Start now: the ' + brandOrNeutral('Natively') + ' demo plays in your browser so you can watch it work.')
+          : tr('Your free trial covers it. Start now: the ' + brandOrNeutral('Natively') + ' demo plays in your browser so you can watch it work.')}
         waiting={tr('Waiting for you')}
         done={justDone}
         onSkip={skip}
@@ -176,7 +177,7 @@ export const LauncherGuide: React.FC<Props> = ({ onOpenSettings, onOpenMeeting, 
         anchor='[data-guide="start"]'
         width={330}
         stepId="start2"
-        title={tr('Start Natively again.')}
+        title={tr('Start ' + brandOrNeutral('Natively') + ' again.')}
         body={tr('This time your meeting opens in the notepad.')}
         waiting={tr('Waiting for you')}
         done={justDone}

@@ -147,7 +147,7 @@ export async function stageFromRegistry(
   }
 
   const stagingDir = options.stagingDir
-    ?? fs.mkdtempSync(path.join(os.tmpdir(), `natively-ext-${id}-`));
+    ?? fs.mkdtempSync(path.join(os.tmpdir(), `app-ext-${id}-`));
   fs.mkdirSync(stagingDir, { recursive: true });
 
   // Thread the caller's fetch through to the downloader. Without this the

@@ -152,34 +152,10 @@ const App: React.FC = () => {
     !isOverlayPillWindow &&
     !isOverlayToggleWindow;
 
-  // Initialize Analytics
+  // shortcut: telemetry is read once per mount; a mid-session toggle applies on the next launch.
   useEffect(() => {
-    // Only init if we are in a main window context to avoid duplicate events from helper windows
-    // Actually, we probably want to track app open from the main entry point.
-    // Let's protect initialization to ensure single run per window.
-    // The service handles single-init, but let's be thoughtful about WHICH window tracks "App Open".
-    // Launcher is the main entry. Overlay is the "Assistant".
-    //
-    // Undetectable mode first (audit 2026-12-02): every window reads it before
-    // gtag.js is loaded, and follows later switches, so no window talks to
-    // Google while the app is undetectable. Only the launcher used to set it,
-    // after analytics had already started everywhere.
     let cancelled = false;
-    void analytics.startAnalytics(window.electronAPI?.getUndetectable).then((running) => {
-      if (cancelled || !running) return;
-      if (isLauncherWindow || isDefault) {
-        analytics.trackAppOpen();
-      }
-      if (isOverlayWindow) {
-        analytics.trackAssistantStart();
-      }
-    });
-    const removeUndetectableListener = window.electronAPI?.onUndetectableChanged?.((undetectable) => {
-      analytics.setUndetectable(undetectable);
-      if (!undetectable) analytics.initAnalytics();
-    });
 
-    // Cleanup / Session End
     const handleUnload = () => {
       if (isOverlayWindow) {
         analytics.trackAssistantStop();
@@ -189,10 +165,30 @@ const App: React.FC = () => {
       }
     };
 
-    window.addEventListener('beforeunload', handleUnload);
+    void (async () => {
+      try {
+        // get-usage-statistics is false only when the user turned telemetry off.
+        if ((await window.electronAPI?.getUsageStatistics?.()) === false) return;
+      } catch {
+        // Unreadable preference: same default as the main process (on).
+      }
+      if (cancelled) return;
+
+      analytics.initAnalytics();
+
+      if (isLauncherWindow || isDefault) {
+        analytics.trackAppOpen();
+      }
+
+      if (isOverlayWindow) {
+        analytics.trackAssistantStart();
+      }
+
+      window.addEventListener('beforeunload', handleUnload);
+    })();
+
     return () => {
       cancelled = true;
-      removeUndetectableListener?.();
       window.removeEventListener('beforeunload', handleUnload);
     };
   }, [isLauncherWindow, isOverlayWindow, isDefault]);
@@ -583,19 +579,17 @@ const App: React.FC = () => {
     let refreshSeq = 0;
     const refresh = async () => {
       const mine = ++refreshSeq;
-      const [creds, licence, profile, trialLocal, extension, lastCheckout] = await Promise.all([
+      const [creds, licence, profile, trialLocal, extension] = await Promise.all([
         api?.getStoredCredentials?.().catch(() => undefined),
         api?.licenseGetDetails?.().catch(() => undefined),
         api?.profileGetStatus?.().catch(() => undefined),
         api?.getLocalTrial?.().catch(() => undefined),
         api?.phoneMirrorGetInfo?.().catch(() => undefined),
-        // An older preload has no such call, and a failed read proves nothing: either way left out.
-        api?.funnelLastCheckout?.().catch(() => undefined),
       ]);
-      const usage = creds?.hasNativelyKey ? await api?.getNativelyUsage?.().catch(() => undefined) : undefined;
+      const usage = creds?.hasNativelyKey ? await api?.getUsage?.().catch(() => undefined) : undefined;
       if (disposed || mine !== refreshSeq) return;
       setOrchestratorUserState({
-        ...cardInputsFromSources({ creds, licence, profile, trialLocal, extension, usage, lastCheckout }),
+        ...cardInputsFromSources({ creds, licence, profile, trialLocal, extension, usage }),
         adsAvailable: PREMIUM_ADS_AVAILABLE,
       });
     };

@@ -131,6 +131,33 @@ test('generate-what-to-say rejects malformed image path payloads before OCR or m
   assert.match(handler, /runWhatShouldISay\([\s\S]{0,120}validatedImagePaths/);
 });
 
+test('gemini chat handlers and delete-screenshot enforce screenshot-dir containment', () => {
+  const ipcSource = read('electron/ipcHandlers.ts');
+  const chatCall = ipcSource.indexOf('chatWithGemini(strippedMessage');
+  assert.ok(chatCall > 0);
+  assert.match(ipcSource.slice(chatCall - 1200, chatCall), /assertRendererImagePaths\(imagePaths\)/);
+
+  const streamStart = ipcSource.indexOf('const _geminiChatStreamHandler = async');
+  assert.ok(streamStart > 0);
+  const streamTry = ipcSource.indexOf('try {', streamStart);
+  assert.ok(streamTry > streamStart);
+  // Validation is the first statement in the try, before the previous stream is aborted.
+  assert.match(ipcSource.slice(streamTry, streamTry + 250), /assertRendererImagePaths\(imagePaths\)/);
+
+  const del = sliceSafeHandleBlock(ipcSource, 'delete-screenshot');
+  assert.match(del, /fs\.realpathSync\(requested\)/);
+  assert.match(del, /extra_screenshots/);
+  assert.match(del, /isDirectAssistCanonicalPathInsideRoot\(realDir, realFile\)/);
+
+  const helper = read('electron/LLMHelper.ts');
+  const processStart = helper.indexOf('private async processImage(');
+  // End before the doc comment that introduces buildOpenAiImageParts (it talks about readFile).
+  const processEnd = helper.lastIndexOf('/**', helper.indexOf('private async buildOpenAiImageParts'));
+  const processBody = helper.slice(processStart, processEnd);
+  assert.match(processBody, /imageMimeTypeFromMagic/);
+  assert.doesNotMatch(processBody, /readFile/);
+});
+
 test('image path validation is applied at IPC handler level', () => {
   const ipcSource = read('electron/ipcHandlers.ts');
 

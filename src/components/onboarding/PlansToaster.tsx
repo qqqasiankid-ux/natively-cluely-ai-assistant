@@ -18,6 +18,7 @@ import { useResolvedTheme } from '../../hooks/useResolvedTheme';
 import { GenieModal } from '../ui/GenieModal';
 import { UnlockProPlans } from '../upgrade/UnlockProPlans';
 import { PlansSwap } from '../upgrade/PlansSwap';
+import { brandOrNeutral } from '../../lib/brandLabel.ts';
 
 const SHADOW = {
   dark: '0 40px 90px -30px rgba(0,0,0,0.85)',
@@ -106,7 +107,7 @@ export const PlansToaster: React.FC<Props> = ({ isOpen, onDismiss, onOpenPlans }
           key="plans"
           surface="plans_card"
           theme={theme}
-          subtitle="Every plan includes the full Natively Pro app."
+          subtitle={"Every plan includes the full " + brandOrNeutral('Natively Pro', 'Pro') + " app."}
           dismiss={{ label: 'Continue for free', onClick: handleDismiss }}
           onCheckoutOpened={handleCheckoutOpened}
           onHaveLicense={onOpenPlans ? handleHaveLicense : undefined}

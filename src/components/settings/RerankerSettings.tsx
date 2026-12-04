@@ -7,6 +7,7 @@ import { AIP_ACTIVE_SELECT_CONTAINER, AIP_CSS, AipBadge, AipModelList, AipProvid
 import { Presence, RETRIEVAL_HERO_PICKER_ATTR, RETRIEVAL_HERO_PICKER_MIN_WIDTH, capPickerLabel, useMotionReadyAfter } from './SettingsRow';
 import { isMac, isWindows } from '../../utils/platformUtils';
 import { candidateControlApplies, candidateControlRationale } from '../../lib/rerankCandidateControl.mjs';
+import { brandOrNeutral } from '../../lib/brandLabel.ts';
 
 /**
  * "Built-in" / Local model tile mark matching EmbeddingSettings design.
@@ -693,7 +694,7 @@ export const RerankerSettings: React.FC<RerankerSettingsProps> = ({ renderParts 
             // provider out of THIS list is what makes its card vanish when
             // discovery degrades, and the managed reranker is the one a customer
             // can use without going and getting a second account.
-            id: 'natively', name: 'Natively',
+            id: 'natively', name: brandOrNeutral('Natively'),
             keyUrl: 'https://natively.software', keyPlaceholder: 'natively_sk_…',
             staticCatalogue: true, hasApiKey: false, models: [],
         }, {
@@ -925,7 +926,7 @@ export const RerankerSettings: React.FC<RerankerSettingsProps> = ({ renderParts 
             // repeated here — the Natively provider card below already states
             // it, and on the combined Retrieval page this line sits directly
             // above that card.
-            parts.push(t('Hosted'), t('Document text is sent to Natively'));
+            parts.push(t('Hosted'), t('Document text is sent to ' + brandOrNeutral('Natively')));
             if (status.lastTest?.ok) parts.push(`${Math.round(status.lastTest.latencyMs)} ms ${t('last test')}`);
         } else if (status.effective.kind === 'openrouter') {
             parts.push(t('Hosted'), t('Document text is sent to OpenRouter'));
@@ -943,7 +944,7 @@ export const RerankerSettings: React.FC<RerankerSettingsProps> = ({ renderParts 
             const localName = status.selectedLocal?.name || (selected ? selected.name : null);
             parts.push(t('On-device'));
             if (localName) parts.push(localName);
-            parts.push(selected ? humanBytes(selected.bytesOnDisk || selected.bytes) : t('Included with Natively'));
+            parts.push(selected ? humanBytes(selected.bytesOnDisk || selected.bytes) : t('Included with ' + brandOrNeutral('Natively')));
         }
         return parts.join(' · ');
     }, [status, catalogModels, t]);
@@ -1575,8 +1576,8 @@ export const RerankerSettings: React.FC<RerankerSettingsProps> = ({ renderParts 
                             <div className="aip-provider-row">
                                 <p className="text-[11px] text-white/45 leading-relaxed">
                                     {hasKey
-                                        ? t('Runs on your Natively API key. Reranking counts toward your plan\u2019s Knowledge allowance.')
-                                        : t('Requires a Natively API key. Add one in the Natively API section to use the managed reranker.')}
+                                        ? t('Runs on your ' + brandOrNeutral('Natively API', 'Managed API') + ' key. Reranking counts toward your plan\u2019s Knowledge allowance.')
+                                        : t('Requires a ' + brandOrNeutral('Natively API', 'Managed API') + ' key. Add one in the ' + brandOrNeutral('Natively API', 'Managed API') + ' section to use the managed reranker.')}
                                 </p>
                             </div>
                         )}
@@ -1723,7 +1724,7 @@ export const RerankerSettings: React.FC<RerankerSettingsProps> = ({ renderParts 
 
                 <div className="flex items-center justify-between gap-3 flex-wrap text-[10px] aip-muted px-1">
                     <p className="min-w-0 flex-1">
-                        {t('Runs on this device with zero data sent externally. Built-in BGE model shipped with Natively, or download open models directly from Hugging Face.')}
+                        {t('Runs on this device with zero data sent externally. Built-in BGE model shipped with ' + brandOrNeutral('Natively') + ', or download open models directly from Hugging Face.')}
                     </p>
                     <span className="shrink-0 font-medium tabular-nums aip-text">
                         {installedCount}/{totalCount} {t('installed')}
@@ -1819,7 +1820,7 @@ export const RerankerSettings: React.FC<RerankerSettingsProps> = ({ renderParts 
                         <section className="space-y-1.5">
                             <header className="flex items-baseline justify-between gap-3 px-1">
                                 <h5 className="text-[11px] font-semibold uppercase tracking-wider" style={{ color: 'var(--aip-secondary)' }}>
-                                    {t('Bundled with Natively')}
+                                    {t('Bundled with ' + brandOrNeutral('Natively'))}
                                 </h5>
                                 <span className="text-[10px] tabular-nums" style={{ color: 'var(--aip-tertiary)' }}>1/1</span>
                             </header>
@@ -2070,7 +2071,7 @@ export const RerankerSettings: React.FC<RerankerSettingsProps> = ({ renderParts 
                 </div>
 
                 <p className="text-[10px] aip-muted px-1">
-                    {t('An extension teaches Natively to use custom reranking models. Extensions run locally with full data privacy.')}
+                    {t('An extension teaches ' + brandOrNeutral('Natively') + ' to use custom reranking models. Extensions run locally with full data privacy.')}
                 </p>
 
                 {installError && (
@@ -2411,7 +2412,7 @@ export const RerankerSettings: React.FC<RerankerSettingsProps> = ({ renderParts 
             <header className="space-y-1">
                 <h3 className="aip-title">{t('Reranker')}</h3>
                 <p className="aip-subtitle">
-                    {t('After Natively searches your documents, the reranker decides which passages actually answer the question. It is chosen separately from your embedding model and your AI model.')}
+                    {t('After ' + brandOrNeutral('Natively') + ' searches your documents, the reranker decides which passages actually answer the question. It is chosen separately from your embedding model and your AI model.')}
                 </p>
             </header>
             {hero}

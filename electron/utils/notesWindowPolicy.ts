@@ -10,7 +10,7 @@
 //           WITHOUT activating Natively over the meeting app. Level 'floating',
 //           like the overlay's popovers. Hidden from Mission Control.
 //   Windows skipTaskbar (no taskbar button, like every overlay window) and
-//           level 'screen-saver', the overlay's own, so it stays above a
+//           level 'screen-saver', above the overlay's 'floating', so it stays above a
 //           fullscreen meeting app. Since 2026-10-20 it is under the overlay's
 //           no-activate policy too (windowsFocusPolicy.attachNoActivate, in
 //           NotesWindowHelper): a click never activates it, and typing goes

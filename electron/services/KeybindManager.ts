@@ -103,6 +103,15 @@ export class KeybindManager {
     // minute for the life of the process. Cleared by a full re-registration pass
     // so a rebind is reported afresh.
     private unusableAccelerators: Set<string> = new Set();
+    // Consecutive recovery failures per keybind id; cleared on recovery, invalid accelerator, or full re-registration.
+    private shortcutRecoveryFailures: Map<string, number> = new Map();
+    // Earliest next retry time per keybind id (bounded exponential backoff + jitter).
+    private shortcutRecoveryNextAt: Map<string, number> = new Map();
+    // Bounded OS re-registration retries; never retry forever.
+    private static readonly MAX_SHORTCUT_RECOVERY_ATTEMPTS = 3;
+    private static readonly SHORTCUT_RECOVERY_BASE_DELAY_MS = 10_000;
+    private static readonly SHORTCUT_RECOVERY_MAX_DELAY_MS = 160_000;
+    private static readonly SHORTCUT_RECOVERY_JITTER_RATIO = 0.25;
     // How often to poll that OS-registered shortcuts are still alive (ms).
     // 10 s is aggressive enough to recover within one poll cycle after a
     // passthrough toggle, sleep/wake, or workspace switch.
@@ -231,7 +240,18 @@ export class KeybindManager {
     public triggerActionById(actionId: string): void {
         const kb = this.keybinds.get(actionId);
         if (!kb || !kb.isGlobal) return;
-        this.onShortcutTriggeredCallbacks.forEach(cb => cb(actionId));
+        this.dispatchShortcut(actionId);
+    }
+
+    /**
+     * Run every subscriber, each isolated. A throw out of a globalShortcut
+     * callback is an uncaughtException in main, which ends the app, and an
+     * unguarded forEach also starved every subscriber after the one that threw.
+     */
+    private dispatchShortcut(actionId: string): void {
+        for (const cb of this.onShortcutTriggeredCallbacks) {
+            try { cb(actionId); } catch (e) { console.error(`[KeybindManager] Shortcut subscriber threw for ${actionId}:`, e); }
+        }
     }
 
     public static getInstance(): KeybindManager {
@@ -430,6 +450,8 @@ export class KeybindManager {
     public registerGlobalShortcuts() {
         globalShortcut.unregisterAll();
         this.unusableAccelerators.clear();
+        this.shortcutRecoveryFailures.clear();
+        this.shortcutRecoveryNextAt.clear();
         // Drop verdicts this pass is about to re-derive; KEEP verdicts for ids
         // it will not attempt. The predicate mirrors the filter in the loop
         // below, so the two cannot drift: an id is re-tested only if it is
@@ -470,7 +492,7 @@ export class KeybindManager {
                 }
                 try {
                     globalShortcut.register(acc, () => {
-                        this.onShortcutTriggeredCallbacks.forEach(cb => cb(kb.id));
+                        this.dispatchShortcut(kb.id);
                     });
                     if (globalShortcut.isRegistered(acc)) {
                         console.log(`[KeybindManager] Registered global shortcut: ${acc} -> ${kb.id}`);
@@ -583,7 +605,11 @@ export class KeybindManager {
             // main-process error ~10 s after every launch. probeAccelerator()
             // validates first and swallows anything the validator has not learned.
             const state = probeAccelerator(acc, a => globalShortcut.isRegistered(a));
-            if (state === 'alive') return; // still alive — nothing to do
+            if (state === 'alive') {
+                this.shortcutRecoveryFailures.delete(kb.id); // recovered externally; reset bounded retry count
+                this.shortcutRecoveryNextAt.delete(kb.id);
+                return; // still alive — nothing to do
+            }
             if (state === 'invalid') {
                 // Unrecoverable by definition, so do not count it as "lost" and do
                 // not retry it every 10 s. Log once per process, not per tick.
@@ -591,17 +617,27 @@ export class KeybindManager {
                     this.unusableAccelerators.add(acc);
                     console.error(`[KeybindManager] Accelerator ${JSON.stringify(acc)} (${kb.id}) is not representable — skipping until it is rebound.`);
                 }
+                this.shortcutRecoveryFailures.delete(kb.id);
+                this.shortcutRecoveryNextAt.delete(kb.id);
                 this.markRegistration(kb.id, acc, false);
                 return;
             }
 
+            // Bounded recovery + backoff: stop retrying a persistently conflicted shortcut after N attempts.
+            const attempts = this.shortcutRecoveryFailures.get(kb.id) ?? 0;
+            if (attempts >= KeybindManager.MAX_SHORTCUT_RECOVERY_ATTEMPTS) return;
+            const nextAt = this.shortcutRecoveryNextAt.get(kb.id);
+            if (nextAt !== undefined && Date.now() < nextAt) return;
+
             lost++;
             try {
                 globalShortcut.register(acc, () => {
-                    this.onShortcutTriggeredCallbacks.forEach(cb => cb(kb.id));
+                    this.dispatchShortcut(kb.id);
                 });
                 if (globalShortcut.isRegistered(acc)) {
                     recovered++;
+                    this.shortcutRecoveryFailures.delete(kb.id);
+                    this.shortcutRecoveryNextAt.delete(kb.id);
                     console.warn(`[KeybindManager] Recovered lost shortcut: ${acc} -> ${kb.id}`);
                     // Drop any conflict badge this id is still wearing. The health
                     // check is the only thing that notices when the app that stole
@@ -609,6 +645,7 @@ export class KeybindManager {
                     // shortcut that already works again.
                     this.markRegistration(kb.id, acc, true);
                 } else {
+                    this.recordShortcutRecoveryFailure(kb.id, attempts);
                     console.error(`[KeybindManager] Could not recover shortcut ${acc} -> ${kb.id} (OS conflict?)`);
                     // Conversely, a shortcut lost *after* startup never went through
                     // registerGlobalShortcuts() again, so this is the only place it
@@ -616,6 +653,7 @@ export class KeybindManager {
                     this.markRegistration(kb.id, acc, false);
                 }
             } catch (e) {
+                this.recordShortcutRecoveryFailure(kb.id, attempts);
                 console.error(`[KeybindManager] Exception re-registering shortcut ${acc}:`, e);
                 this.markRegistration(kb.id, acc, false);
             }
@@ -624,6 +662,22 @@ export class KeybindManager {
         if (lost > 0) {
             console.warn(`[KeybindManager] Health check: ${lost} shortcut(s) were dropped by OS, ${recovered} recovered.`);
         }
+    }
+
+    /** Count a recovery failure and schedule bounded exponential backoff + jitter. */
+    private recordShortcutRecoveryFailure(id: string, attemptsBefore: number): void {
+        const nextAttempts = attemptsBefore + 1;
+        this.shortcutRecoveryFailures.set(id, nextAttempts);
+        if (nextAttempts >= KeybindManager.MAX_SHORTCUT_RECOVERY_ATTEMPTS) {
+            this.shortcutRecoveryNextAt.delete(id); // no further retry scheduled
+            return;
+        }
+        const delay = Math.min(
+            KeybindManager.SHORTCUT_RECOVERY_MAX_DELAY_MS,
+            KeybindManager.SHORTCUT_RECOVERY_BASE_DELAY_MS * 2 ** attemptsBefore,
+        );
+        const jitter = Math.round(delay * KeybindManager.SHORTCUT_RECOVERY_JITTER_RATIO * Math.random());
+        this.shortcutRecoveryNextAt.set(id, Date.now() + delay + jitter);
     }
 
     /**

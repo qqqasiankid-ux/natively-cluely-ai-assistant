@@ -59,7 +59,7 @@ const EK_STATUS_CANCELED = 3;
 
 const addressOf = (url?: string | null) => (typeof url === 'string' && /^mailto:/i.test(url.trim()) ? decodeURIComponent(url.trim().slice(7)) : '');
 
-/** An EventKit occurrence as a CalendarEvent, or null for one Natively never shows (Google's rules). */
+/** An EventKit occurrence as a CalendarEvent, or null for one Vexl never shows (Google's rules). */
 export function mapEventKitEvent(ev: EventKitEvent, opts: { selfEmails?: string[] } = {}): CalendarEvent | null {
     const eid = boundedString(ev?.eventIdentifier, 300);
     if (!eid) return null;

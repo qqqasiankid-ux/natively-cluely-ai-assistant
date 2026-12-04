@@ -31,7 +31,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import os from 'node:os';
 import http from 'node:http';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const require = createRequire(import.meta.url);
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
@@ -167,7 +167,11 @@ before(async () => {
   // Registration reaches every handler this file needs before the app-lifecycle
   // wiring at the end, which these stubs cannot satisfy.
   try { ipc.initializeIpcHandlers(appState); } catch { /* lifecycle wiring only */ }
-  require(PRELOAD_BUNDLE);
+  // The preload exposes electronAPI only to an app page (isAppPreloadOrigin: file:, data:, localhost), reading
+  // window.location.href once at load; plain Node has no window, so the load threw and every test below was
+  // "cancelled" by this hook. A packaged overlay is a file: page. Removed again: nothing else may see a window.
+  globalThis.window = { location: { href: pathToFileURL(path.join(ROOT, 'dist/index.html')).href } };
+  try { require(PRELOAD_BUNDLE); } finally { delete globalThis.window; }
   assert.ok(exposed, 'the preload exposed electronAPI');
 
   const info = await invokeHandlers.get('phone-mirror:enable')({}, false);

@@ -17,11 +17,12 @@
  * writers should not happen at all; this keeps the files safe if they ever do.
  */
 import fs from 'fs';
+import { once } from 'events';
 import path from 'path';
 import { finished } from 'stream/promises';
 
 import { NEMOTRON_REQUIRED_FILES } from '../modelManager';
-import { cleanOrphanedPartialFiles } from '../parakeet/downloadFiles';
+import { cleanOrphanedPartialFiles, idleWatchdog } from '../parakeet/downloadFiles';
 
 export const NEMOTRON_REPO = 'onnx-community/nemotron-3.5-asr-streaming-0.6b-onnx-int4';
 // Single source of truth for the file list lives in modelManager.ts (Task 2) —
@@ -76,8 +77,12 @@ export async function downloadNemotronFiles(
       continue;
     }
     const url = `https://huggingface.co/${NEMOTRON_REPO}/resolve/main/${file}`;
-    const response = await fetch(url);
+    // Idle (stall) timeout, not a wall-clock cap: see idleWatchdog.
+    const idle = idleWatchdog();
+    let response: Response;
+    try { response = await fetch(url, { signal: idle.signal }); } catch (e) { idle.stop(); throw e; }
     if (!response.ok || !response.body) {
+      idle.stop();
       throw new Error(`Failed to download ${file}: HTTP ${response.status}`);
     }
     // Content-Length, when the server sends one, is the ground truth for how
@@ -90,7 +95,16 @@ export async function downloadNemotronFiles(
     const expectedBytesHeader = response.headers.get('content-length');
     const expectedBytes = expectedBytesHeader !== null ? Number(expectedBytesHeader) : null;
     const partialPath = `${destPath}.partial.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}`;
-    const fileStream = fs.createWriteStream(partialPath);
+    // Open the file NOW rather than letting the stream lazy-open it: destroy()
+    // before that open used to let the open recreate the partial AFTER the
+    // cleanup unlink, leaving an orphan behind on a stalled connection.
+    const partialFd = fs.openSync(partialPath, 'w');
+    const fileStream = fs.createWriteStream(partialPath, { fd: partialFd });
+    // An async stream error (ENOSPC, an antivirus lock, or a disk write finishing after
+    // destroy()) arrives as an 'error' event; unheard it is an uncaughtException that kills
+    // this worker. Recorded here and rethrown from the loop as the download's own error.
+    let writeError: Error | null = null;
+    fileStream.on('error', (e) => { writeError ??= e; });
     let fileBytes = 0;
     try {
       const reader = response.body.getReader();
@@ -98,6 +112,8 @@ export async function downloadNemotronFiles(
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
+        if (writeError) throw writeError;
+        idle.touch();
         fileBytes += value.byteLength;
         // Honor WriteStream backpressure: write() returning false means the
         // internal buffer is over its highWaterMark — await 'drain' before
@@ -106,11 +122,12 @@ export async function downloadNemotronFiles(
         // weights (the memory preflight ran BEFORE this download, and 3 real
         // ONNX sessions get created right after it). (2026-08-14 code review.)
         if (!fileStream.write(value)) {
-          await new Promise<void>((resolve) => fileStream.once('drain', resolve));
+          await once(fileStream, 'drain'); // rejects if the stream errors meanwhile
         }
         const pct = Math.min(99, Math.round(((downloadedSoFar + fileBytes) / TOTAL_APPROX_BYTES) * 100));
         report(pct);
       }
+      if (writeError) throw writeError;
       fileStream.end();
       await finished(fileStream);
       if (expectedBytes !== null && Number.isFinite(expectedBytes) && fileBytes !== expectedBytes) {
@@ -130,9 +147,14 @@ export async function downloadNemotronFiles(
     } catch (downloadErr) {
       // Never leave a partial behind: closing first matters on Windows, where
       // an open file cannot be removed.
+      // destroy() before the lazy open() has finished lets the open create the file AFTER the
+      // unlink below, so the delete is repeated once the stream has really closed (never blocks the throw).
+      fileStream.once('close', () => { try { fs.unlinkSync(partialPath); } catch { /* already gone */ } });
       fileStream.destroy();
       try { fs.rmSync(partialPath, { force: true }); } catch { /* still locked — cleanOrphanedPartialFiles gets it later */ }
       throw downloadErr;
+    } finally {
+      idle.stop();
     }
     downloadedSoFar += fileBytes;
   }

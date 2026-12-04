@@ -1,5 +1,5 @@
 /**
- * One calendar model for every source Natively reads (2026-10-15).
+ * One calendar model for every source Vexl reads (2026-10-15).
  *
  * Google, Outlook (Microsoft Graph), Apple Calendar (EventKit, macOS only) and a
  * pasted calendar link (ICS) all map into the same CalendarEvent, so everything

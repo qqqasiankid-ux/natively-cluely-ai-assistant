@@ -3,6 +3,7 @@ import { Timer } from 'lucide-react';
 import { OverlayBanner, OverlayBannerButton } from '../ui/OverlayBanner';
 import { useT } from '../../i18n';
 import '../ui/OverlayBanner.css';
+import { brandOrNeutral } from '../../lib/brandLabel.ts';
 
 /**
  * The meeting's automatic stop, as the overlay sees it (main:
@@ -66,7 +67,7 @@ export const AutoStopNoticeBanner: React.FC<{ notice: MeetingAutoStopNotice }> =
       className="mx-4"
       tone="warning"
       icon={<Timer strokeWidth={2.2} />}
-      message={t('Natively stops in 1 minute because nothing has been said.')}
+      message={t(brandOrNeutral('Natively') + ' stops in 1 minute because nothing has been said.')}
       actions={
         <OverlayBannerButton variant="primary" onClick={notice.keepGoing}>
           {t('Keep going')}

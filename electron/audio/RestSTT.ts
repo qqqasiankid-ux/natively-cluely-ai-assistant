@@ -169,9 +169,15 @@ const CHUNK_QUIET_RATIO = 0.1;
 const GROQ_MIN_BILLED_MS = 10_000;
 /** Wait when a 429 has no usable retry-after. */
 const RATE_LIMIT_DEFAULT_WAIT_MS = 5_000;
+/** Upper bound on any 429 retry delay. */
+const RATE_LIMIT_MAX_WAIT_MS = 60_000;
+/** Upward jitter (0–25%) to avoid synchronized retry bursts. */
+const RATE_LIMIT_JITTER_RATIO = 0.25;
 /** Audio kept while waiting — the newest this many ms. 60 s of 16 kHz mono is
  *  ~1.9 MB, far inside Groq's 25 MB upload limit. */
 const RATE_LIMIT_MAX_BUFFER_MS = 60_000;
+/** Bounded 429 retries per successful upload; persistent rate limiting stops instead of retrying forever. */
+const MAX_RATE_LIMIT_RETRIES = 3;
 
 /**
  * Whisper invents text for audio with no speech in it, most often "Thank you."
@@ -246,6 +252,8 @@ export class RestSTT extends EventEmitter {
     /** After a 429: keep buffering, upload nothing, until this time. */
     private rateLimitedUntil = 0;
     private rateLimitRetryTimer: NodeJS.Timeout | null = null;
+    /** Consecutive 429s; reset on a non-429 outcome or successful upload. */
+    private rateLimitRetries = 0;
     /** When the last upload went out (minBilledMs providers pace on it). */
     private lastUploadAt = 0;
     /** A speech end held back by minBilledMs: uploads when the wait is over. */
@@ -334,6 +342,7 @@ export class RestSTT extends EventEmitter {
         console.log(`[RestSTT] Starting (${this.provider})...`);
         this.isActive = true;
         this.accountRefused = null;
+        this.rateLimitRetries = 0;
         this.chunks = [];
         this.totalBufferedBytes = 0;
         this.lastUploadAt = 0;
@@ -395,6 +404,7 @@ export class RestSTT extends EventEmitter {
         }
         this.clearHeldSpeechEnd();
         this.rateLimitedUntil = 0;
+        this.rateLimitRetries = 0;
 
         // Flush remaining audio
         this.flushAndUpload();
@@ -629,6 +639,9 @@ export class RestSTT extends EventEmitter {
         try {
             const transcript = await this.uploadAudio(wavBuffer);
 
+            // A successful upload means rate limiting has cleared; reset the bounded 429 retry count.
+            this.rateLimitRetries = 0;
+
             if (transcript && transcript.trim().length > 0) {
                 const audioMs = Math.round(rawPcm.length / this.bytesPerSecond() * 1000);
                 console.log(`${this.logTag} Transcript received`, { length: transcript.trim().length, audioMs, trigger });
@@ -655,6 +668,8 @@ export class RestSTT extends EventEmitter {
                 this.holdForRateLimit(currentChunks, currentBytes, retryAfterMs(response.headers?.['retry-after']));
             } else {
                 // Nothing was transcribed (or billed): the next speech end need not wait for it.
+                // A non-429 outcome also breaks the consecutive-429 sequence.
+                this.rateLimitRetries = 0;
                 this.lastUploadAt = previousUploadAt;
             }
             this.emit('error', err instanceof Error ? err : new Error(String(err)));
@@ -683,9 +698,28 @@ export class RestSTT extends EventEmitter {
         }
         this.rebuildFrames();
 
-        const wait = waitMs ?? RATE_LIMIT_DEFAULT_WAIT_MS;
+        // Bounded retry: a persistent 429 must not create an infinite retry loop.
+        // After MAX_RATE_LIMIT_RETRIES consecutive 429s, stop retrying, clear any
+        // retry timer, drop the held audio, and emit a terminal error.
+        if (this.rateLimitRetries >= MAX_RATE_LIMIT_RETRIES) {
+            if (this.rateLimitRetryTimer) { clearTimeout(this.rateLimitRetryTimer); this.rateLimitRetryTimer = null; }
+            this.rateLimitedUntil = 0;
+            this.chunks = [];
+            this.totalBufferedBytes = 0;
+            this.resetFrames();
+            this.emit('error', Object.assign(new Error(`RestSTT rate limited (429); giving up after ${MAX_RATE_LIMIT_RETRIES} retries`), { terminal: true }));
+            return;
+        }
+
+        // Honor a usable Retry-After. Without one, bounded exponential backoff;
+        // add upward-only jitter so concurrent channels don't retry in lockstep.
+        const baseWait = waitMs ?? Math.min(RATE_LIMIT_MAX_WAIT_MS, RATE_LIMIT_DEFAULT_WAIT_MS * 2 ** this.rateLimitRetries);
+        const jitter = Math.round(baseWait * RATE_LIMIT_JITTER_RATIO * Math.random());
+        const wait = Math.min(RATE_LIMIT_MAX_WAIT_MS, baseWait + jitter);
         this.rateLimitedUntil = Date.now() + wait;
         console.warn(`[RestSTT] ${this.provider} rate limited — holding ${this.totalBufferedBytes} bytes, retrying in ${wait} ms`);
+        this.rateLimitRetries++;
+
         if (this.rateLimitRetryTimer) clearTimeout(this.rateLimitRetryTimer);
         this.rateLimitRetryTimer = setTimeout(() => {
             this.rateLimitRetryTimer = null;

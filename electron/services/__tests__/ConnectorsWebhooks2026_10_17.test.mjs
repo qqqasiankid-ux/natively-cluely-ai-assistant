@@ -148,6 +148,21 @@ test('a delivery carries the note and a Standard Webhooks signature that verifie
     assert.equal(list[0].lastDelivery.meetingTitle, 'Weekly sync');
 });
 
+test('undetectable mode sends a generic user agent', async () => {
+    const key = '__nativelySettingsManagerV1__';
+    const previous = globalThis[key];
+    globalThis[key] = { get: (setting) => setting === 'isUndetectable' };
+    try {
+        const { hooks, calls } = make();
+        hooks.create(baseInput());
+        await hooks.dispatchEvent('note.generated', 'm1');
+        assert.equal(calls[0].headers['User-Agent'], 'Mozilla/5.0');
+    } finally {
+        if (previous === undefined) delete globalThis[key];
+        else globalThis[key] = previous;
+    }
+});
+
 test('the transcript goes only to endpoints that asked for it', async () => {
     const { hooks, calls } = make();
     hooks.create(baseInput({ includeTranscript: true }));

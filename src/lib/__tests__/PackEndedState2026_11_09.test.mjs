@@ -8,13 +8,13 @@ import { endedPackFromRefusal, packMeetingBucket } from '../apiPlans.mjs';
 const lastPack = {
   plan: 'pack_heavy',
   billing_period: 'pack',
-  pack: { plan: 'pack_heavy', seconds_total: 18000, seconds_used: 180, seconds_left: 17820, ends_at: '2026-11-23T00:52:40.866Z', ended: false, ended_reason: null },
+  pack: { plan: 'pack_heavy', seconds_total: 18000, seconds_used: 180, seconds_left: 17820, ends_at: '2099-01-01T00:00:00Z', ended: false, ended_reason: null },
 };
 
 test('server reason pack_ended: uses the refusal\'s own pack block', () => {
   const r = endedPackFromRefusal({
     ok: false, error: 'subscription_inactive', status: 403, reason: 'pack_ended', pack_ended_reason: 'hours_used',
-    pack: { plan: 'pack_heavy', seconds_total: 18000, seconds_used: 18000, seconds_left: 0, ends_at: '2026-11-23T00:52:40.866Z', ended: true, ended_reason: 'hours_used' },
+    pack: { plan: 'pack_heavy', seconds_total: 18000, seconds_used: 18000, seconds_left: 0, ends_at: '2099-01-01T00:00:00Z', ended: true, ended_reason: 'hours_used' },
   }, null);
   assert.equal(r.plan, 'pack_heavy');
   assert.equal(r.pack.ended, true);
@@ -47,12 +47,8 @@ test('network errors, no key and good answers are not an ended pack', () => {
   assert.equal(endedPackFromRefusal(null, lastPack), null);
 });
 
-// Before lastPack's ends_at. Without a fixed clock this test failed from the
-// moment that date passed: the code rightly reads the pack as ended then.
-const BEFORE_PACK_ENDS = Date.parse('2026-11-20T00:00:00Z');
-
 test('banner: no meeting line under 90% used', () => {
-  assert.equal(packMeetingBucket(lastPack.pack, 90, BEFORE_PACK_ENDS), null);
+  assert.equal(packMeetingBucket(lastPack.pack), null);
 });
 
 test('banner: meeting line from 90% used, with time left', () => {

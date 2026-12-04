@@ -8,7 +8,39 @@ import util from "util"
 import sharp, { type OverlayOptions } from "sharp"
 import { exec as execShell } from "child_process"
 import { FORMULA_IMAGE_PREFIX } from "./services/formulaScreenshotHandoff"
-import { isDeletableScreenshotPath } from "./utils/screenshotPathPolicy"
+import { secureWipeFile, secureWipeFileSync, zeroBuffer } from "./services/secureWipe"
+import { putVolatileImage, imageExists, readImageBytes, statImage } from "./services/screen/volatileImages"
+import { retryWithBackoff } from "./utils/retry"
+
+/**
+ * Why a capture failed, as data. The messages are unchanged (the renderer and
+ * the IPC layer match on some of them); `code` lets callers branch without
+ * parsing prose, and `retryable` marks the only failures worth another try:
+ * the OS handed back nothing YET (a display waking, a mode switch), as opposed
+ * to a permission or a selection that will fail identically next time.
+ */
+export type CaptureErrorCode =
+  | 'PERMISSION_DENIED' | 'PERMISSION_RESTRICTED' | 'PERMISSION_NOT_DETERMINED'
+  | 'NO_SOURCES' | 'EMPTY_FRAME' | 'REGION_INVALID' | 'CAPTURE_FAILED' | 'STORE_FAILED'
+export class CaptureError extends Error {
+  constructor(
+    public readonly code: CaptureErrorCode,
+    message: string,
+    public readonly retryable = false,
+    options?: { cause?: unknown },
+  ) {
+    super(message, options)
+    this.name = 'CaptureError'
+  }
+}
+
+/** The OS returned a frame with no pixels (Electron reports it via isEmpty()). */
+const isEmptyThumbnail = (img: { isEmpty?: () => boolean } | undefined): boolean =>
+  !img || (typeof img.isEmpty === 'function' && img.isEmpty())
+
+/** Bounded: 3 tries, ~100 ms then ~200 ms (jittered), never more than ~0.5 s of waiting. */
+const FRAME_ACQUIRE_RETRY = { maxAttempts: 3, baseMs: 100, maxMs: 500 } as const
+const retryableCapture = (err: unknown): boolean => err instanceof CaptureError && err.retryable
 
 // Module-level: promisified shell exec created once per process lifetime.
 // Uses the shell-capable exec variant (not execFile) because Linux screenshot
@@ -45,12 +77,12 @@ function assertScreenRecordingPermission(): void {
     case 'granted':
       return;
     case 'denied':
-      throw new Error(
+      throw new CaptureError('PERMISSION_DENIED',
         'Screen Recording permission is denied. Enable it in System Settings > ' +
         'Privacy & Security > Screen Recording, then restart Natively.'
       );
     case 'restricted':
-      throw new Error(
+      throw new CaptureError('PERMISSION_RESTRICTED',
         'Screen Recording is restricted by a device policy (MDM or parental controls). ' +
         'Contact your administrator to allow screen capture.'
       );
@@ -59,7 +91,7 @@ function assertScreenRecordingPermission(): void {
       // If we land here it means the prompt was cancelled/failed — a second
       // getSources() call without a focused window will create a worse UX (dialog
       // appears behind other apps on macOS Sequoia). Tell the user to restart instead.
-      throw new Error(
+      throw new CaptureError('PERMISSION_NOT_DETERMINED',
         'Screen Recording permission has not been granted yet. ' +
         'Please restart Natively — you will be prompted to grant access on next launch.'
       );
@@ -140,6 +172,13 @@ export function computeThumbnailCrop(
   displayBounds: Electron.Rectangle,
   areaAbs: Electron.Rectangle
 ): { x: number; y: number; width: number; height: number } {
+  // A non-finite number anywhere would propagate NaN past every `<= 0` guard
+  // downstream (NaN <= 0 is false) and read as a valid crop. Empty instead: the
+  // caller fails loudly on a zero-size crop.
+  const inputs = [sourceSize.width, sourceSize.height, displayBounds.x, displayBounds.y, displayBounds.width, displayBounds.height,
+    areaAbs.x, areaAbs.y, areaAbs.width, areaAbs.height];
+  if (!inputs.every(Number.isFinite)) return { x: 0, y: 0, width: 0, height: 0 };
+
   // Ratio between thumbnail pixels and logical display units. Derived from the
   // real returned size — NOT assumed from scaleFactor — so a 1× thumbnail and a
   // native-2× thumbnail both map correctly.
@@ -165,10 +204,16 @@ export function computeThumbnailCrop(
   // (not just Math.max(0, ...)) is what prevents cropX + width from ever exceeding
   // the image: once the origin is clamped, the remaining width/height are derived
   // FROM the clamped origin so they can only ever shrink, never go negative.
+  // A selection that hangs over the LEFT/TOP edge (a neighbouring monitor sits
+  // there, or the area was dragged off-screen) loses the overhang from its size
+  // as well as its origin: clamping only the origin to 0 kept the full width and
+  // returned a non-empty crop of the WRONG region.
+  const overhangX = Math.max(0, -rawX);
+  const overhangY = Math.max(0, -rawY);
   const x = Math.round(Math.max(0, Math.min(rawX, sourceSize.width)));
   const y = Math.round(Math.max(0, Math.min(rawY, sourceSize.height)));
-  const width = Math.round(Math.max(0, Math.min(rawWidth, sourceSize.width - x)));
-  const height = Math.round(Math.max(0, Math.min(rawHeight, sourceSize.height - y)));
+  const width = Math.round(Math.max(0, Math.min(rawWidth - overhangX, sourceSize.width - x)));
+  const height = Math.round(Math.max(0, Math.min(rawHeight - overhangY, sourceSize.height - y)));
 
   return { x, y, width, height };
 }
@@ -216,10 +261,21 @@ async function getDisplaysIntersectingSelection(
   }
 
   try {
-    sources = await desktopCapturer.getSources({
-      types: ['screen'],
-      thumbnailSize: { width: maxWidth, height: maxHeight }
-    });
+    // Same bounded retry as the single-display path: an empty list or an empty
+    // frame is the OS not being ready yet; anything else is thrown straight through.
+    sources = await retryWithBackoff(async () => {
+      const got = await desktopCapturer.getSources({
+        types: ['screen'],
+        thumbnailSize: { width: maxWidth, height: maxHeight }
+      });
+      if (got.length === 0) {
+        throw new CaptureError('NO_SOURCES', 'No screen sources available. Please ensure at least one display is connected.', true);
+      }
+      if (got.some((src) => isEmptyThumbnail(src.thumbnail))) {
+        throw new CaptureError('EMPTY_FRAME', 'The screen capture returned an empty frame.', true);
+      }
+      return got;
+    }, { ...FRAME_ACQUIRE_RETRY, shouldRetry: retryableCapture });
   } catch (error) {
     console.error('[ScreenshotHelper] Failed to get desktop sources:', error);
     throw error;
@@ -506,13 +562,9 @@ export class ScreenshotHelper {
       "extra_screenshots"
     )
 
-    // Create directories if they don't exist
-    if (!fs.existsSync(this.screenshotDir)) {
-      fs.mkdirSync(this.screenshotDir)
-    }
-    if (!fs.existsSync(this.extraScreenshotDir)) {
-      fs.mkdirSync(this.extraScreenshotDir)
-    }
+    // No directories are created: captured frames are held in memory only
+    // (services/screen/volatileImages.ts), so these are just the path prefixes
+    // validateImagePath() allow-lists. Nothing is ever written under them.
   }
 
   /**
@@ -549,89 +601,103 @@ export class ScreenshotHelper {
     
     console.log(`[ScreenshotHelper] Target display bounds: ${JSON.stringify(displayBounds)}, scale: ${scaleFactor}`);
     
-    let sources: Electron.DesktopCapturerSource[];
+    // Asking the OS for the display's frame is the one step that can fail for a
+    // reason that clears on its own (a display just woke, a mode switch is in
+    // flight, the compositor has no frame yet): empty source list / empty
+    // thumbnail. Those, and only those, are retried — bounded, jittered.
+    // Permission failures and a bad selection are thrown straight through.
+    const selectedSource = await retryWithBackoff(async () => {
+      let sources: Electron.DesktopCapturerSource[];
 
-    try {
-      // thumbnailSize: request the display's LOGICAL resolution as a latency hint.
-      // Requesting w×scaleFactor would force Electron to decode a 2×–3× larger
-      // texture (e.g. 5120×3200 on a Retina 2× display) in a blocking main-thread
-      // call, adding 50–200ms with zero quality benefit since we immediately write
-      // the result to PNG.
-      //
-      // IMPORTANT: the actual pixel size of the returned thumbnail is NOT guaranteed
-      // to equal what we request, and whether Electron returns a 1× (logical) or a
-      // native-2×/3× image is a version- and OS-dependent behaviour. Do NOT assume a
-      // density here. The crop math below reads image.getSize() and derives the ratio
-      // from the real returned size (via computeThumbnailCrop), so it is correct for
-      // either case. (Assuming native pixels + multiplying by scaleFactor is exactly
-      // the latent bug that turned right/bottom selections into full-screen captures.)
-      const thumbnailSize = {
-        width: displayBounds.width,
-        height: displayBounds.height
-      };
+      try {
+        // thumbnailSize: request the display's LOGICAL resolution as a latency hint.
+        // Requesting w×scaleFactor would force Electron to decode a 2×–3× larger
+        // texture (e.g. 5120×3200 on a Retina 2× display) in a blocking main-thread
+        // call, adding 50–200ms with zero quality benefit since we immediately write
+        // the result to PNG.
+        //
+        // IMPORTANT: the actual pixel size of the returned thumbnail is NOT guaranteed
+        // to equal what we request, and whether Electron returns a 1× (logical) or a
+        // native-2×/3× image is a version- and OS-dependent behaviour. Do NOT assume a
+        // density here. The crop math below reads image.getSize() and derives the ratio
+        // from the real returned size (via computeThumbnailCrop), so it is correct for
+        // either case. (Assuming native pixels + multiplying by scaleFactor is exactly
+        // the latent bug that turned right/bottom selections into full-screen captures.)
+        const thumbnailSize = {
+          width: displayBounds.width,
+          height: displayBounds.height
+        };
 
-      sources = await desktopCapturer.getSources({
-        types: ['screen'],
-        thumbnailSize
-      });
-      console.log(`[ScreenshotHelper] Found ${sources.length} screen source(s)`);
-    } catch (error) {
-      console.error('[ScreenshotHelper] desktopCapturer.getSources failed:', error);
-      // Handle specific error types
-      if ((error as NodeJS.ErrnoException).name === 'NotAllowedError') {
-        // Only macOS has a TCC-style Screen Recording permission pane.
-        // On Windows/Linux NotAllowedError from desktopCapturer typically
-        // means the compositor refused the request — not a user-fixable
-        // OS permission — so we surface a platform-neutral message.
-        throw new Error(
+        sources = await desktopCapturer.getSources({
+          types: ['screen'],
+          thumbnailSize
+        });
+        console.log(`[ScreenshotHelper] Found ${sources.length} screen source(s)`);
+      } catch (error) {
+        console.error('[ScreenshotHelper] desktopCapturer.getSources failed:', error);
+        // Handle specific error types
+        if ((error as NodeJS.ErrnoException).name === 'NotAllowedError') {
+          // Only macOS has a TCC-style Screen Recording permission pane.
+          // On Windows/Linux NotAllowedError from desktopCapturer typically
+          // means the compositor refused the request — not a user-fixable
+          // OS permission — so we surface a platform-neutral message.
+          throw new CaptureError('PERMISSION_DENIED',
+            process.platform === 'darwin'
+              ? 'Screen capture permission denied. Please grant screen recording permission in System Settings > Privacy & Security > Screen Recording.'
+              : 'Screen capture permission denied by the OS. Please try again or restart Natively.'
+          );
+        }
+        if ((error as NodeJS.ErrnoException).name === 'NotFoundError') {
+          throw new CaptureError('NO_SOURCES', 'No screen sources available. Please ensure at least one display is connected.', true);
+        }
+        throw new CaptureError('CAPTURE_FAILED', `Failed to capture screen: ${(error as Error).message}`, false, { cause: error });
+      }
+
+      if (sources.length === 0) {
+        console.error('[ScreenshotHelper] No screen sources found');
+        throw new CaptureError('NO_SOURCES',
           process.platform === 'darwin'
-            ? 'Screen capture permission denied. Please grant screen recording permission in System Settings > Privacy & Security > Screen Recording.'
-            : 'Screen capture permission denied by the OS. Please try again or restart Natively.'
+            ? 'No screen sources available. Check screen recording permissions in System Settings > Privacy & Security > Screen Recording.'
+            : 'No screen sources available. Please ensure at least one display is connected.',
+          true
         );
       }
-      if ((error as NodeJS.ErrnoException).name === 'NotFoundError') {
-        throw new Error('No screen sources available. Please ensure at least one display is connected.');
-      }
-      throw new Error(`Failed to capture screen: ${(error as Error).message}`);
-    }
 
-    if (sources.length === 0) {
-      console.error('[ScreenshotHelper] No screen sources found');
-      throw new Error(
-        process.platform === 'darwin'
-          ? 'No screen sources available. Check screen recording permissions in System Settings > Privacy & Security > Screen Recording.'
-          : 'No screen sources available. Please ensure at least one display is connected.'
-      );
-    }
-
-    // Find the source matching our target display using reliable display_id mapping
-    const targetDisplayId = targetDisplay.id.toString();
-    let selectedSource: Electron.DesktopCapturerSource | null = null;
-    
-    // Build a map of sources by display_id (same logic as in getDisplaysIntersectingSelection)
-    for (const source of sources) {
-      if ('display_id' in source && source.display_id) {
-        console.log(`[ScreenshotHelper] Source: ${source.name}, display_id: ${source.display_id}`);
-        if (source.display_id === targetDisplayId) {
-          selectedSource = source;
-          console.log(`[ScreenshotHelper] Matched source by display_id: ${source.display_id}`);
+      // Find the source matching our target display using reliable display_id mapping
+      const targetDisplayId = targetDisplay.id.toString();
+      let selectedSource: Electron.DesktopCapturerSource | null = null;
+      
+      // Build a map of sources by display_id (same logic as in getDisplaysIntersectingSelection)
+      for (const source of sources) {
+        if ('display_id' in source && source.display_id) {
+          console.log(`[ScreenshotHelper] Source: ${source.name}, display_id: ${source.display_id}`);
+          if (source.display_id === targetDisplayId) {
+            selectedSource = source;
+            console.log(`[ScreenshotHelper] Matched source by display_id: ${source.display_id}`);
+          }
         }
       }
-    }
-    
-    // Last resort: use first source. This means we may be capturing the WRONG
-    // display — surface it at error level with the counts so a mismatch is obvious
-    // in field logs (control flow unchanged: sources[0] is the only fallback we have).
-    if (!selectedSource) {
-      console.error(
-        `[ScreenshotHelper] display_id ${targetDisplayId} not matched in ${sources.length} source(s) ` +
-        `for ${screen.getAllDisplays().length} display(s) — falling back to sources[0] (may be the wrong display)`
-      );
-      selectedSource = sources[0];
-    }
-    
-    console.log(`[ScreenshotHelper] Final source: ${selectedSource.name} (id: ${selectedSource.id})`);
-    
+      
+      // Last resort: use first source. This means we may be capturing the WRONG
+      // display — surface it at error level with the counts so a mismatch is obvious
+      // in field logs (control flow unchanged: sources[0] is the only fallback we have).
+      if (!selectedSource) {
+        console.error(
+          `[ScreenshotHelper] display_id ${targetDisplayId} not matched in ${sources.length} source(s) ` +
+          `for ${screen.getAllDisplays().length} display(s) — falling back to sources[0] (may be the wrong display)`
+        );
+        selectedSource = sources[0];
+      }
+      
+      console.log(`[ScreenshotHelper] Final source: ${selectedSource.name} (id: ${selectedSource.id})`);
+      
+
+      if (isEmptyThumbnail(selectedSource.thumbnail)) {
+        throw new CaptureError('EMPTY_FRAME', 'The screen capture returned an empty frame.', true);
+      }
+      return selectedSource;
+    }, { ...FRAME_ACQUIRE_RETRY, shouldRetry: retryableCapture, onRetry: (e, n, ms) => console.warn(`[ScreenshotHelper] frame not ready (${(e as Error).message}); retry ${n} in ${ms}ms`) });
+
     let image = selectedSource.thumbnail;
 
     if (area) {
@@ -672,12 +738,17 @@ export class ScreenshotHelper {
       image = image.crop(croppedArea);
     }
 
+    // The PNG goes into the in-memory store and nowhere else: no file, no temp
+    // copy. The store owns the buffer; secureWipe*() zeroes it when the frame
+    // leaves the queue.
+    const png = image.toPNG();
     try {
-      await fs.promises.writeFile(outputPath, image.toPNG());
-      console.log(`[ScreenshotHelper] Screenshot saved to: ${outputPath}`);
-    } catch (writeError) {
-      console.error('[ScreenshotHelper] Failed to write screenshot to disk:', writeError);
-      throw new Error(`Failed to save screenshot: ${(writeError as Error).message}`);
+      putVolatileImage(outputPath, png, { adopt: true });
+      console.log(`[ScreenshotHelper] Screenshot held in memory: ${path.basename(outputPath)}`);
+    } catch (storeError) {
+      zeroBuffer(png);
+      console.error('[ScreenshotHelper] Failed to hold screenshot in memory:', storeError);
+      throw new Error(`Failed to save screenshot: ${(storeError as Error).message}`);
     }
   }
 
@@ -687,8 +758,16 @@ export class ScreenshotHelper {
   private async captureStitchedDesktopArea(outputPath: string, area: Electron.Rectangle): Promise<void> {
     const captures = await getDisplaysIntersectingSelection(area);
     const stitchedBuffer = await stitchImages(captures, area);
-    await fs.promises.writeFile(outputPath, stitchedBuffer);
-    console.log(`[ScreenshotHelper] Stitched screenshot saved to: ${outputPath}`);
+    let adopted = false;
+    try {
+      putVolatileImage(outputPath, stitchedBuffer, { adopt: true });
+      adopted = true;
+      console.log(`[ScreenshotHelper] Stitched screenshot held in memory: ${path.basename(outputPath)}`);
+    } finally {
+      if (!adopted) zeroBuffer(stitchedBuffer);
+      // zero per-display PNGs after stitching (a single-display "stitch" returns that PNG itself: now owned by the store)
+      for (const c of captures) if (c.imageBuffer !== stitchedBuffer) zeroBuffer(c.imageBuffer);
+    }
   }
 
   /**
@@ -714,6 +793,24 @@ export class ScreenshotHelper {
     throw new Error(`Unsupported platform for screenshots: ${platform}`);
   }
 
+  /**
+   * Linux only (gnome-screenshot / scrot write a file). Move that file's bytes
+   * into the in-memory store and securely remove the file, so every platform
+   * ends with the same invariant: no frame on disk once capture returns.
+   */
+  private async adoptDiskCapture(filePath: string): Promise<void> {
+    let bytes: Buffer
+    try {
+      bytes = await fs.promises.readFile(filePath)
+    } catch {
+      return // nothing was written (user cancelled the selection)
+    }
+    // Wipe the on-disk original BEFORE registering the path as a stored frame:
+    // secureWipeFile() treats a registered path as in-memory and would skip the file.
+    await secureWipeFile(filePath)
+    putVolatileImage(filePath, bytes, { adopt: true })
+  }
+
   public async takeScreenshot(preferredDisplay?: Electron.Display): Promise<string> {
     try {
       console.log('[ScreenshotHelper] Taking screenshot...');
@@ -735,6 +832,7 @@ export class ScreenshotHelper {
           await this.captureWithDesktopCapturer(screenshotPath, undefined, preferredDisplay);
         } else {
           await shellExecAsync(this.getScreenshotCommand(screenshotPath, false))
+          await this.adoptDiskCapture(screenshotPath)
         }
 
         await this.enqueue(screenshotPath, 'queue')
@@ -753,6 +851,7 @@ export class ScreenshotHelper {
           await this.captureWithDesktopCapturer(screenshotPath, undefined, preferredDisplay);
         } else {
           await shellExecAsync(this.getScreenshotCommand(screenshotPath, false))
+          await this.adoptDiskCapture(screenshotPath)
         }
 
         await this.enqueue(screenshotPath, 'extra')
@@ -789,6 +888,7 @@ export class ScreenshotHelper {
         console.log('[ScreenshotHelper] Using interactive selection');
         try {
           await shellExecAsync(this.getScreenshotCommand(screenshotPath, true))
+          await this.adoptDiskCapture(screenshotPath)
         } catch (e: any) {
           console.warn('[ScreenshotHelper] User cancelled selection or error occurred:', e);
           throw new Error("Selection cancelled")
@@ -798,8 +898,8 @@ export class ScreenshotHelper {
       }
 
       // Verify file exists (user might have pressed Esc)
-      if (!fs.existsSync(screenshotPath)) {
-        console.warn('[ScreenshotHelper] Screenshot file not found after selection');
+      if (!imageExists(screenshotPath)) {
+        console.warn('[ScreenshotHelper] Screenshot not found after selection');
         throw new Error("Selection cancelled")
       }
 
@@ -827,7 +927,7 @@ export class ScreenshotHelper {
     const removedPath = queue.shift()
     if (!removedPath) return
     try {
-      await fs.promises.unlink(removedPath)
+      await secureWipeFile(removedPath)
       console.log(`[ScreenshotHelper] Removed old ${which === 'queue' ? '' : 'extra '}screenshot: ${removedPath}`)
     } catch (error) {
       console.warn(`[ScreenshotHelper] Failed to remove old ${which === 'queue' ? '' : 'extra '}screenshot: ${removedPath}`, error)
@@ -853,7 +953,7 @@ export class ScreenshotHelper {
     const which = this.view === 'queue' ? 'queue' : 'extra'
     const dir = which === 'queue' ? this.screenshotDir : this.extraScreenshotDir
     const imagePath = path.join(dir, `${prefix}${uuidv4()}.${ext}`)
-    await fs.promises.writeFile(imagePath, data)
+    putVolatileImage(imagePath, data) // own copy in memory; the caller keeps (and may wipe) `data`
     await this.enqueue(imagePath, which)
     return imagePath
   }
@@ -871,19 +971,19 @@ export class ScreenshotHelper {
     try {
       for (const image of images) {
         const imagePath = path.join(dir, `${FORMULA_IMAGE_PREFIX}${uuidv4()}.${image.ext}`)
-        await fs.promises.writeFile(imagePath, image.data)
+        putVolatileImage(imagePath, image.data)
         paths.push(imagePath)
         if (image.formulas) this.formulaImageRanges.set(imagePath, image.formulas)
       }
     } catch (error) {
       paths.forEach((p) => this.formulaImageRanges.delete(p))
-      await Promise.all(paths.map((p) => fs.promises.unlink(p).catch(() => {})))
+      await Promise.all(paths.map((p) => secureWipeFile(p)))
       throw error
     }
     this.formulaImageCaptures.push(paths)
     const removed = this.formulaImageCaptures.splice(0, Math.max(0, this.formulaImageCaptures.length - this.MAX_FORMULA_IMAGE_CAPTURES)).flat()
     removed.forEach((p) => this.formulaImageRanges.delete(p))
-    await Promise.all(removed.map((p) => fs.promises.unlink(p).catch(() => {})))
+    await Promise.all(removed.map((p) => secureWipeFile(p)))
     return paths
   }
 
@@ -910,31 +1010,20 @@ export class ScreenshotHelper {
 
   public clearQueues(): void {
     // Clear screenshotQueue
-    this.screenshotQueue.forEach((screenshotPath) => {
-      fs.unlink(screenshotPath, (err) => {
-        if (err) {
-          // console.error(`Error deleting screenshot at ${screenshotPath}:`, err)
-        }
-      })
-    })
+    // secure-wipe (zero + unlink) screenshots on cleanup; never throws.
+    // SYNCHRONOUS: this runs on `before-quit`. The async variant returned a
+    // promise callers couldn't await and `void`-ed it, so Electron could quit
+    // before the zero+unlink finished, leaving residual screenshots on disk
+    // (Windows file-locking made the unlink race worse). secureWipeFileSync
+    // blocks until each file is wiped and removed before we return.
+    this.screenshotQueue.forEach((screenshotPath) => { secureWipeFileSync(screenshotPath); })
     this.screenshotQueue = []
 
     // Clear extraScreenshotQueue
-    this.extraScreenshotQueue.forEach((screenshotPath) => {
-      fs.unlink(screenshotPath, (err) => {
-        if (err) {
-          // console.error(
-          //   `Error deleting extra screenshot at ${screenshotPath}:`,
-          //   err
-          // )
-        }
-      })
-    })
+    this.extraScreenshotQueue.forEach((screenshotPath) => { secureWipeFileSync(screenshotPath); })
     this.extraScreenshotQueue = []
 
-    this.formulaImageCaptures.flat().forEach((imagePath) => {
-      fs.unlink(imagePath, () => {})
-    })
+    this.formulaImageCaptures.flat().forEach((imagePath) => { secureWipeFileSync(imagePath); })
     this.formulaImageCaptures = []
     this.formulaImageRanges.clear()
   }
@@ -964,11 +1053,11 @@ export class ScreenshotHelper {
 
     for (let i = 0; i < maxRetries; i++) {
       try {
-        if (fs.existsSync(filepath)) {
-          // Double check file size is > 0
-          const stats = await fs.promises.stat(filepath)
+        if (imageExists(filepath)) {
+          // Double check size is > 0
+          const stats = await statImage(filepath)
           if (stats.size > 0) {
-            const data = await fs.promises.readFile(filepath)
+            const data = await readImageBytes(filepath)
             try {
               // eslint-disable-next-line @typescript-eslint/no-var-requires
               const sharp = require('sharp')
@@ -982,10 +1071,16 @@ export class ScreenshotHelper {
                 })
                 .jpeg({ quality: PREVIEW_QUALITY })
                 .toBuffer()
-              return `data:image/jpeg;base64,${thumb.toString("base64")}`
+              try {
+                return `data:image/jpeg;base64,${thumb.toString("base64")}`
+              } finally {
+                thumb.fill(0) // don't retain pixel bytes after base64 encoding
+              }
             } catch (thumbErr: any) {
               console.warn('[ScreenshotHelper] preview downscale unavailable, using full-resolution preview:', thumbErr?.message)
               return `data:image/png;base64,${data.toString("base64")}`
+            } finally {
+              data.fill(0) // don't retain pixel bytes after base64 encoding
             }
           }
         }
@@ -999,20 +1094,11 @@ export class ScreenshotHelper {
     throw new Error(`Failed to read screenshot after ${maxRetries} retries (${maxRetries * delay}ms): ${filepath}`)
   }
 
-  /** The folders this helper writes screenshots to; nothing else may be deleted. */
-  public getScreenshotDirectories(): string[] {
-    return [this.screenshotDir, this.extraScreenshotDir]
-  }
-
   public async deleteScreenshot(
     path: string
   ): Promise<{ success: boolean; error?: string }> {
-    if (!isDeletableScreenshotPath(path, this.getScreenshotDirectories(), process.platform)) {
-      console.warn('[ScreenshotHelper] deleteScreenshot: path is not a screenshot, refused')
-      return { success: false, error: 'Path not allowed' }
-    }
     try {
-      await fs.promises.unlink(path)
+      const wiped = await secureWipeFile(path)
       this.formulaImageCaptures = this.formulaImageCaptures.map((paths) => paths.filter((p) => p !== path))
       this.formulaImageRanges.delete(path)
       if (this.view === "queue") {
@@ -1024,7 +1110,7 @@ export class ScreenshotHelper {
           (filePath) => filePath !== path
         )
       }
-      return { success: true }
+      return { success: wiped }
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error);
       console.warn('[ScreenshotHelper] deleteScreenshot failed:', msg);

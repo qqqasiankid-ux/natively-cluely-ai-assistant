@@ -151,6 +151,31 @@ export function applyCurlVariables(
 }
 
 /**
+ * MIME from the file header. Extension is not trusted: a renamed text file
+ * must not be sent to a model as an image.
+ */
+export function imageMimeTypeFromMagic(header: Buffer): 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp' | null {
+    if (header.length >= 8 && header.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) {
+        return 'image/png';
+    }
+    if (header.length >= 3 && header[0] === 0xff && header[1] === 0xd8 && header[2] === 0xff) {
+        return 'image/jpeg';
+    }
+    if (header.length >= 6) {
+        const sig = header.subarray(0, 6).toString('ascii');
+        if (sig === 'GIF87a' || sig === 'GIF89a') return 'image/gif';
+    }
+    if (
+        header.length >= 12
+        && header.subarray(0, 4).toString('ascii') === 'RIFF'
+        && header.subarray(8, 12).toString('ascii') === 'WEBP'
+    ) {
+        return 'image/webp';
+    }
+    return null;
+}
+
+/**
  * Detects MIME type from a file path's extension.
  * Defaults to "image/png" because the app's ScreenshotHelper exclusively produces .png files.
  */
@@ -454,6 +479,30 @@ export function validateSttBaseUrl(url: unknown): { isValid: boolean; reason?: s
     return validateUrlForSsrf(trimmed);
 }
 
+const SCREENSHOT_DIR_NAMES = ['screenshots', 'extra_screenshots'] as const;
+
+function isInsideDir(root: string, candidate: string): boolean {
+    const rel = path.relative(root, candidate);
+    return rel !== '' && rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
+}
+
+/** The screenshot dir exists and its real path is not under userData. */
+function screenshotDirEscapes(userDataPath: string, name: string): boolean {
+    let realDir: string;
+    try {
+        realDir = fs.realpathSync(path.resolve(userDataPath, name));
+    } catch {
+        return false;
+    }
+    let userDataReal: string;
+    try {
+        userDataReal = fs.realpathSync(path.resolve(userDataPath));
+    } catch {
+        userDataReal = path.resolve(userDataPath);
+    }
+    return !isInsideDir(userDataReal, realDir);
+}
+
 /**
  * SECURITY (P0): Validates that an image path is safe to use.
  *
@@ -468,10 +517,12 @@ export function validateSttBaseUrl(url: unknown): { isValid: boolean; reason?: s
  * - Symlink escapes to directories outside allowed roots
  *
  * Allowed paths (allowlist):
- * - Paths inside userData directory
  * - Paths inside <userData>/screenshots/
  * - Paths inside <userData>/extra_screenshots/
- * - Any other explicitly created app-owned screenshot directories
+ *
+ * A path that realpath resolves outside those directories is rejected. The
+ * unresolved path is not consulted: that fallback let a symlink inside
+ * screenshots point at a file outside userData.
  *
  * @param imagePath - The path to validate
  * @param userDataPath - The app's userData directory path
@@ -498,60 +549,62 @@ export function validateImagePath(imagePath: string, userDataPath: string): { is
     // (issue #304). This mirrors the Unix-absolute-path blocks, which also run
     // after the allowlist.
 
-    // Normalize userDataPath for comparison
-    const normalizedUserData = userDataPath.replace(/\\/g, '/');
+    const normalizedUserData = (userDataPath || '').replace(/\\/g, '/');
+    const lexicalRoots = SCREENSHOT_DIR_NAMES
+        .filter((name) => !screenshotDirEscapes(userDataPath, name))
+        .map((name) => path.join(normalizedUserData, name).replace(/\\/g, '/'))
+        .filter(Boolean);
 
-    // Define allowed roots (app-owned directories only)
-    const allowedRoots = [
-        normalizedUserData,
-        path.join(normalizedUserData, 'screenshots').replace(/\\/g, '/'),
-        path.join(normalizedUserData, 'extra_screenshots').replace(/\\/g, '/'),
-    ].filter(Boolean);
-
-    // Resolve the image path to its real path to detect symlink escapes
-    let resolvedPath: string;
+    // realpath shows where the file actually is. If that is outside the
+    // screenshot dirs, reject it. Do not fall back to the path string the
+    // caller sent: a symlink's path can sit inside screenshots while its
+    // target does not.
+    let realFile: string | null = null;
     try {
-        resolvedPath = fs.realpathSync(imagePath);
-        resolvedPath = resolvedPath.replace(/\\/g, '/');
+        realFile = fs.realpathSync(path.resolve(imagePath));
     } catch {
-        // If realpath fails, the file doesn't exist or is inaccessible.
-        // We still want to validate the requested path for security.
-        // Check if the requested path itself is safe (not crossing boundaries).
-        resolvedPath = normalizedPath;
+        realFile = null;
     }
 
-    // Normalize userData for comparison (ensure trailing slash for prefix matching)
-    const normalizedUserDataWithSlash = normalizedUserData ? normalizedUserData.replace(/\/?$/, '/') : '';
+    if (realFile) {
+        let userDataReal: string;
+        try {
+            userDataReal = fs.realpathSync(path.resolve(userDataPath));
+        } catch {
+            userDataReal = path.resolve(userDataPath);
+        }
+        const realRoots: string[] = [];
+        for (const name of SCREENSHOT_DIR_NAMES) {
+            try {
+                const realDir = fs.realpathSync(path.resolve(userDataPath, name));
+                if (!isInsideDir(userDataReal, realDir)) continue;
+                realRoots.push(realDir);
+            } catch { /* dir not created yet */ }
+        }
+        if (realRoots.some((root) => isInsideDir(root, realFile as string))) {
+            return { isValid: true };
+        }
+        return { isValid: false, reason: 'Image path resolves outside screenshots directory' };
+    }
 
-    // Check if resolved path is within any allowed root
-    const isAllowed = allowedRoots.some(allowedRoot => {
-        const allowedWithSlash = allowedRoot.replace(/\/?$/, '/');
-        return resolvedPath.startsWith(allowedWithSlash) || resolvedPath === allowedRoot;
+    // The file is not on disk (callers validate paths before capture finishes).
+    // Compare the requested path only. A screenshots directory that is itself
+    // a symlink to somewhere else is not an allowed root.
+    const lexicalAllowed = lexicalRoots.some((root) => {
+        const rootSlash = root.replace(/\/+$/, '');
+        const candidate = normalizedPath.replace(/\/+$/, '');
+        return candidate.startsWith(`${rootSlash}/`);
     });
-
-    if (isAllowed) {
+    if (lexicalAllowed) {
         return { isValid: true };
     }
 
-    // Also check the original path against allowed roots as fallback
-    // This handles cases where the resolved path is the same as normalized
-    const originalIsAllowed = allowedRoots.some(allowedRoot => {
-        const allowedWithSlash = allowedRoot.replace(/\/?$/, '/');
-        return normalizedPath.startsWith(allowedWithSlash) || normalizedPath === allowedRoot;
-    });
-
-    if (originalIsAllowed) {
-        return { isValid: true };
-    }
-
-    // Block Windows drive paths that are outside userData (e.g. C:\Windows\System32,
-    // D:\secrets, or another user's profile). Legitimate Windows screenshot paths
-    // live under <userData> and were already allowed by the allowlist above.
+    // Block Windows drive paths that are outside the screenshot dirs.
     if (/^[A-Za-z]:\\/.test(imagePath)) {
         return { isValid: false, reason: 'Windows absolute paths are not allowed' };
     }
 
-    // Block Unix absolute paths that are outside userData
+    // Block Unix absolute paths that are outside the screenshot dirs
     if (normalizedPath.startsWith('/etc/') ||
         normalizedPath.startsWith('/home/') ||
         normalizedPath.startsWith('/var/') ||
@@ -559,13 +612,7 @@ export function validateImagePath(imagePath: string, userDataPath: string): { is
         return { isValid: false, reason: 'Paths outside app directory are not allowed' };
     }
 
-    // Block paths that resolve outside allowed roots (symlink escape attempt)
-    if (resolvedPath !== normalizedPath && !isAllowed) {
-        return { isValid: false, reason: 'Symlink escape detected: path resolves outside allowed directory' };
-    }
-
-    // If we can't determine the path is safe, block it
-    return { isValid: false, reason: 'Image path must be inside app directory or screenshots folder' };
+    return { isValid: false, reason: 'Image path must be inside screenshots or extra_screenshots' };
 }
 
 /**

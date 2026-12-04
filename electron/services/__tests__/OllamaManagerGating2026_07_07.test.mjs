@@ -33,31 +33,6 @@ Mod._resolveFilename = function (req, ...rest) {
 };
 
 const OM_PATH = '../../../dist-electron/electron/services/OllamaManager.js';
-const { resolveOllamaExecutable } = require('../../../dist-electron/electron/services/ollamaExecutable.js');
-
-// Hide every place the app looks for Ollama, not just PATH (2026-12-03): on a
-// Windows PC with Ollama installed, %LOCALAPPDATA%\Programs\Ollama was still
-// found, the real `ollama serve` started, and the run hung (--test-timeout=0).
-// macOS also checks fixed install paths (Homebrew, /Applications) that no env
-// change hides; when one exists the test is skipped with the reason instead.
-// Returns a restore function, or null when skipped.
-async function hideOllama(t, prefix) {
-  const fs = await import('node:fs');
-  const os = await import('node:os');
-  const keys = ['PATH', 'LOCALAPPDATA', 'ProgramFiles'];
-  const old = Object.fromEntries(keys.map((k) => [k, process.env[k]]));
-  const restore = () => { for (const k of keys) { if (old[k] === undefined) delete process.env[k]; else process.env[k] = old[k]; } };
-  process.env.PATH = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
-  process.env.LOCALAPPDATA = '';
-  process.env.ProgramFiles = '';
-  const found = resolveOllamaExecutable();
-  if (found !== 'ollama') {
-    restore();
-    t.skip(`Ollama is installed at ${found}, which no env change hides; this test needs it absent`);
-    return null;
-  }
-  return restore;
-}
 
 describe('OllamaManager gating (2026-07-07)', () => {
   beforeEach(() => {
@@ -90,6 +65,14 @@ describe('OllamaManager gating (2026-07-07)', () => {
     assert.equal(status.requiredForStartup, false);
   });
 
+  test('checkIsRunning clears its timeout on failure', async (t) => {
+    const { OllamaManager } = require(OM_PATH);
+    const mgr = OllamaManager.getInstance();
+    const cleared = t.mock.method(globalThis, 'clearTimeout');
+    await mgr.probe('http://127.0.0.1:1');
+    assert.ok(cleared.mock.callCount() > 0, 'timeout cleanup runs on fetch failure');
+  });
+
   test('probe() on a closed port returns optional-missing, not a fatal error', async () => {
     const { OllamaManager } = require(OM_PATH);
     const mgr = OllamaManager.getInstance();
@@ -99,12 +82,15 @@ describe('OllamaManager gating (2026-07-07)', () => {
     assert.equal(mgr.getIsAppManaged(), false);
   });
 
-  test('ensureRunning({reason}) on a closed port returns missing_optional_dependency (ENOENT classified)', async (t) => {
-    // Hide Ollama so the spawn of `ollama` (the fallback in startOllama)
-    // cannot resolve a binary and surfaces ENOENT. This exercises the
-    // isEnoent classification in OllamaManager.runEnsure.
-    const restore = await hideOllama(t, 'ollama-empty-');
-    if (!restore) return;
+  test('ensureRunning({reason}) on a closed port returns missing_optional_dependency (ENOENT classified)', async () => {
+    // Point PATH at an empty tempdir so the spawn of `ollama` (the fallback in
+    // startOllama) cannot resolve a binary and surfaces ENOENT. This exercises
+    // the isEnoent classification in OllamaManager.runEnsure.
+    const fs = await import('node:fs');
+    const os = await import('node:os');
+    const emptyPath = fs.mkdtempSync(path.join(os.tmpdir(), 'ollama-empty-'));
+    const oldPath = process.env.PATH;
+    process.env.PATH = emptyPath;
     try {
       const { OllamaManager } = require(OM_PATH);
       const mgr = OllamaManager.getInstance();
@@ -122,13 +108,16 @@ describe('OllamaManager gating (2026-07-07)', () => {
       assert.equal(mgr.getIsAppManaged(), false);
       assert.match(status.message, /not installed or not available in PATH/);
     } finally {
-      restore();
+      process.env.PATH = oldPath;
     }
   });
 
-  test('ensureRunning is single-flighted under concurrent calls', async (t) => {
-    const restore = await hideOllama(t, 'ollama-singleflight-');
-    if (!restore) return;
+  test('ensureRunning is single-flighted under concurrent calls', async () => {
+    const fs = await import('node:fs');
+    const os = await import('node:os');
+    const emptyPath = fs.mkdtempSync(path.join(os.tmpdir(), 'ollama-singleflight-'));
+    const oldPath = process.env.PATH;
+    process.env.PATH = emptyPath;
     try {
       const { OllamaManager } = require(OM_PATH);
       const mgr = OllamaManager.getInstance();
@@ -145,7 +134,7 @@ describe('OllamaManager gating (2026-07-07)', () => {
       assert.equal(a.health, 'missing_optional_dependency');
       assert.equal(b.health, 'missing_optional_dependency');
     } finally {
-      restore();
+      process.env.PATH = oldPath;
     }
   });
 });

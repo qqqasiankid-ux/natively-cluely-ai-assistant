@@ -92,7 +92,7 @@ the fit path.
 
 **Latency**, MacBook Air M4 (4P+6E, 16 GB), macOS 27.0, laya 0.4.30, torch 2.15.0,
 onnxruntime 1.31.1. Measured at the normal desktop load of this Mac (Chrome, a dev Electron and
-Natively running; load average 4 to 6). One forward per candidate over 187 candidates, after 5
+Vexl running; load average 4 to 6). One forward per candidate over 187 candidates, after 5
 warm-up calls. Tokenization is under 0.5 ms (p90 0.47 ms), so these numbers are the model.
 
 | backend | threads | p50 ms | p90 ms | max ms | run |
@@ -161,7 +161,7 @@ Run 2026-11-09 22:26–22:37 IST:
 
     NATIVELY_API_KEY=<natively-api/.env, never printed> node electron/intelligence/autoAnswer/__tests__/judgeEvalGate.mjs
 
-The Natively decision tier, 3 passes, 561 calls, one at a time. Exit 0: **no set regressed**.
+The Vexl decision tier, 3 passes, 561 calls, one at a time. Exit 0: **no set regressed**.
 
 - **Recall 36/36** in every pass, on every set.
 - **False fires: 3 per pass (3/151)**, all already documented: google-mock-interview #43,
@@ -170,7 +170,7 @@ The Natively decision tier, 3 passes, 561 calls, one at a time. Exit 0: **no set
   as false fires, did not fire in any of the 3 passes.
 - Wall time was 181 to 224 s per pass of 187 sequential calls, about 1.0 to 1.2 s per call
   including client overhead.
-- This spent production credit through the Natively key: about 1.4M tokens, roughly $0.50 by
+- This spent production credit through the Vexl key: about 1.4M tokens, roughly $0.50 by
   estimate.
 
 **This is the Phase 7 bar for "the current judge": 36/36 asks, 3 false fires.**

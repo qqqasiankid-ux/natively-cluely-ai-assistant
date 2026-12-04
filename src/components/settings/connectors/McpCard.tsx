@@ -22,6 +22,7 @@ import appIconWin from '../../../assets/about/app-icon-win.webp';
 import { isMac } from '../../../utils/platformUtils';
 import type { McpServerStatus } from '../../../types/meetingOutputs';
 import { copyText } from '../../../lib/copyText';
+import { brandOrNeutral } from '../../../lib/brandLabel.ts';
 
 type Snippets = NonNullable<McpServerStatus['snippets']>;
 
@@ -256,7 +257,7 @@ export const McpCard: React.FC<{ mcp: McpServerStatus; onStatus: (s: McpServerSt
         lastError.current = now;
     }, [failed, mcp.error]);
     const status = locked
-        ? (mcp.enabled ? t('Paused. Connectors are part of Natively Pro.') : t('Part of Natively Pro.'))
+        ? (mcp.enabled ? t('Paused. Connectors are part of ' + brandOrNeutral('Natively Pro', 'Pro') + '.') : t('Part of ' + brandOrNeutral('Natively Pro', 'Pro') + '.'))
         : !mcp.enabled
         ? t('Off. Nothing can read your meetings.')
         : mcp.running ? t('On. Only apps on this computer can connect.') : (mcp.error || t('Starting…'));
@@ -283,7 +284,7 @@ export const McpCard: React.FC<{ mcp: McpServerStatus; onStatus: (s: McpServerSt
                     // One sentence, on or off: the address is kept, so it is there to
                     // copy before the server is on, as Granola's public URL is.
                     <>
-                        {t('Add Natively using its local address')}
+                        {t('Add ' + brandOrNeutral('Natively') + ' using its local address')}
                         {mcp.url ? <AddressChip url={mcp.url} /> : '.'}
                     </>,
                     t('Sign in with your token. The setup for each app already carries it.'),

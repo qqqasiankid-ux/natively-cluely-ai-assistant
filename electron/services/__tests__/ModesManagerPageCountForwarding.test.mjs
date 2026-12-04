@@ -120,7 +120,7 @@ test('DatabaseManager migration v21 → v22 backfills NULL page_count + extracte
 
   assert.match(
     src,
-    /this\.db\.pragma\('user_version = 22'\)/,
+    /this\.db!?\.pragma\('user_version = 22'\)/,
     'v22 migration must advance the schema version to 22 on success',
   );
 

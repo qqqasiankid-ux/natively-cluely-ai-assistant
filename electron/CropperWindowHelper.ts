@@ -425,9 +425,14 @@ export class CropperWindowHelper {
                     return;
                 }
                 const registered = globalShortcut.register('Escape', () => {
-                    console.log('[CropperWindowHelper] Escape captured via globalShortcut');
-                    this.rejectCurrentSelection(null);
-                    this.hideOrClose();
+                    // A throw out of a shortcut callback is an uncaughtException in main.
+                    try {
+                        console.log('[CropperWindowHelper] Escape captured via globalShortcut');
+                        this.rejectCurrentSelection(null);
+                        this.hideOrClose();
+                    } catch (e) {
+                        console.error('[CropperWindowHelper] Escape handler failed:', e);
+                    }
                 });
                 this.isEscapeRegistered = registered;
                 if (!registered) {
@@ -844,6 +849,10 @@ export class CropperWindowHelper {
 
         const win = new BrowserWindow(windowSettings)
         require('./preloadBridgeGuard').attachPreloadBridgeGuard(win, 'cropper')
+        // Protected from birth, like every other helper's window: the show path
+        // re-applies it, but on win32 that is AFTER showInactive (behind the
+        // opacity shield), so the flag must already be on the HWND.
+        win.setContentProtection(this.isUndetectable)
         this.cropperWindow = win
         // main.ts does not reload this window when its renderer dies, and a
         // window with a dead renderer is not destroyed, so every later area

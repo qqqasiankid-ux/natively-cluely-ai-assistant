@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
-import fs from 'node:fs';
+import { readImageBytes, readImageBytesSync } from './volatileImages';
+import { zeroBuffer } from '../secureWipe';
 
 /**
  * Cache of screenshot transcriptions, keyed by the exact bytes of the image.
@@ -26,8 +27,10 @@ import fs from 'node:fs';
  * closed database must never fail a live answer.
  */
 
-/** Rows retained. Bounds the table without needing a scheduled sweep. */
+/** Entries retained. Bounds the cache without needing a scheduled sweep. */
 export const MAX_SCREENSHOT_DESCRIPTIONS = 500;
+/** Total characters retained across entries (a transcription of a busy screen is a few KB). */
+export const MAX_SCREENSHOT_DESCRIPTION_CHARS = 4_000_000;
 
 interface DescriptionRow {
   description: string;
@@ -35,27 +38,33 @@ interface DescriptionRow {
   model: string;
 }
 
-type SqliteDb = {
-  prepare(sql: string): {
-    get(...params: unknown[]): unknown;
-    run(...params: unknown[]): unknown;
-  };
-};
+// IN MEMORY ONLY. A transcription is the text of the user's screen, so it gets the
+// same rule as the pixels (volatileImages.ts): it never reaches disk, and it ends
+// with the process. It used to be a SQLite table (screenshot_descriptions) that
+// outlived the app; migration v35 drops that table and rebuilds the file.
+// State hangs off globalThis because every esbuild entry point inlines its own copy
+// of this module (see volatileImages.ts).
+interface DescState { rows: Map<string, DescriptionRow>; chars: number }
+const STATE_KEY = Symbol.for('natively.screenshotDescriptions.v1');
+const g = globalThis as unknown as Record<symbol, DescState | undefined>;
+const state: DescState = (g[STATE_KEY] ??= { rows: new Map(), chars: 0 });
 
-function db(): SqliteDb | null {
-  try {
-    const { DatabaseManager } = require('../../db/DatabaseManager');
-    return DatabaseManager.getInstance().getDb() ?? null;
-  } catch {
-    return null;
-  }
+/** Forget every cached transcription (quit, "clear session"). */
+export function clearScreenshotDescriptions(): void {
+  state.rows.clear();
+  state.chars = 0;
 }
 
 /** sha256 of the file's bytes. Null when the file is gone or unreadable — the
  *  expected case once ScreenshotHelper has unlinked it past its 5-deep queue. */
 export function hashImageFile(imagePath: string): string | null {
   try {
-    return crypto.createHash('sha256').update(fs.readFileSync(imagePath)).digest('hex');
+    const bytes = readImageBytesSync(imagePath);
+    try {
+      return crypto.createHash('sha256').update(bytes).digest('hex');
+    } finally {
+      zeroBuffer(bytes);
+    }
   } catch {
     return null;
   }
@@ -93,7 +102,12 @@ export function hashImageSet(imagePaths: readonly string[]): string | null {
  */
 export async function hashImageFileAsync(imagePath: string): Promise<string | null> {
   try {
-    return crypto.createHash('sha256').update(await fs.promises.readFile(imagePath)).digest('hex');
+    const bytes = await readImageBytes(imagePath);
+    try {
+      return crypto.createHash('sha256').update(bytes).digest('hex');
+    } finally {
+      zeroBuffer(bytes);
+    }
   } catch {
     return null;
   }
@@ -101,14 +115,12 @@ export async function hashImageFileAsync(imagePath: string): Promise<string | nu
 
 export function getScreenshotDescription(imageSha256: string): DescriptionRow | null {
   if (!imageSha256) return null;
-  try {
-    const row = db()?.prepare(
-      'SELECT description, provider, model FROM screenshot_descriptions WHERE image_sha256 = ?',
-    ).get(imageSha256) as DescriptionRow | undefined;
-    return row?.description ? row : null;
-  } catch {
-    return null;
-  }
+  const row = state.rows.get(imageSha256);
+  if (!row?.description) return null;
+  // Re-insert so the Map's iteration order is recency order (LRU).
+  state.rows.delete(imageSha256);
+  state.rows.set(imageSha256, row);
+  return row;
 }
 
 export function putScreenshotDescription(
@@ -118,45 +130,16 @@ export function putScreenshotDescription(
   model = '',
 ): void {
   if (!imageSha256 || !description.trim()) return;
-  try {
-    const handle = db();
-    if (!handle) return;
-    handle.prepare(
-      `INSERT INTO screenshot_descriptions (image_sha256, description, provider, model, created_at)
-       VALUES (?, ?, ?, ?, ?)
-       ON CONFLICT(image_sha256) DO UPDATE SET
-         description = excluded.description,
-         provider    = excluded.provider,
-         model       = excluded.model,
-         created_at  = excluded.created_at`,
-    ).run(imageSha256, description, provider, model, Date.now());
-    // Pruned on write rather than on a timer: the only moment the table can
-    // grow is here, so this is the only moment it can need trimming.
-    //
-    // The cutoff form, NOT `WHERE image_sha256 NOT IN (SELECT … LIMIT n)`.
-    // Measured with EXPLAIN QUERY PLAN, the NOT IN version is
-    // "SCAN screenshot_descriptions" + "CREATE BLOOM FILTER" — a full table
-    // scan on EVERY write, and this now runs after every screenshot turn on
-    // three paths. This version is "SEARCH … USING COVERING INDEX".
-    //
-    // (created_at, rowid), not created_at alone: Date.now() is millisecond
-    // resolution, so writes in a burst TIE, and `created_at < cutoff` keeps
-    // every tied row. Measured, a cap of 500 left 514 rows after 601 rapid
-    // writes — and in the limit, if every row shares one millisecond, nothing
-    // is ever pruned and "bounded by construction" is false. rowid makes the
-    // order total, so the cap is exact: the same 601 writes with ALL timestamps
-    // identical leave exactly 500.
-    //
-    // With fewer than the cap rows the subquery is NULL and the comparison
-    // matches nothing, which is the intended no-op.
-    handle.prepare(
-      `DELETE FROM screenshot_descriptions WHERE (created_at, rowid) < (
-         SELECT created_at, rowid FROM screenshot_descriptions
-         ORDER BY created_at DESC, rowid DESC LIMIT 1 OFFSET ?
-       )`,
-    ).run(MAX_SCREENSHOT_DESCRIPTIONS - 1);
-  } catch {
-    /* cache write is best-effort — never fail the turn that produced it */
+  const old = state.rows.get(imageSha256);
+  if (old) { state.chars -= old.description.length; state.rows.delete(imageSha256); }
+  state.rows.set(imageSha256, { description, provider, model });
+  state.chars += description.length;
+  // Map order is insertion order, so the first key is the least recently used.
+  while (state.rows.size > MAX_SCREENSHOT_DESCRIPTIONS || state.chars > MAX_SCREENSHOT_DESCRIPTION_CHARS) {
+    const oldest = state.rows.keys().next().value;
+    if (oldest === undefined || oldest === imageSha256) break;
+    state.chars -= state.rows.get(oldest)!.description.length;
+    state.rows.delete(oldest);
   }
 }
 

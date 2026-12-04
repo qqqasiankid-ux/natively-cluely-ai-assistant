@@ -37,9 +37,10 @@
 // commands are thin and only glue.
 
 import { execFile } from 'node:child_process';
-import { promises as fsp } from 'node:fs';
 import path from 'node:path';
 import sharp from 'sharp';
+import { putVolatileImage, readImageBytes } from './volatileImages';
+import { zeroBuffer } from '../secureWipe';
 
 /**
  * Run a program with argv arguments — no shell. Scripts passed as a single
@@ -379,21 +380,31 @@ export async function cropToBrowserPageArea(
   }
   if (!bestDisplay || !bestWindow) return null;
 
-  const image = sharp(imagePath);
-  const metadata = await image.metadata();
-  if (!metadata.width || !metadata.height) return null;
+  // The crop is a screenshot of the user's page: bytes in, bytes out, held in the
+  // in-memory store under `outPath` (never written). The caller wipes it like any frame.
+  const source = await readImageBytes(imagePath);
+  try {
+    const metadata = await sharp(source).metadata();
+    if (!metadata.width || !metadata.height) return null;
 
-  const crop = computePageCrop(bestWindow, bestDisplay, metadata.width, metadata.height, browserChromeTopPx(platform), platform);
-  if (!crop) return null;
+    const crop = computePageCrop(bestWindow, bestDisplay, metadata.width, metadata.height, browserChromeTopPx(platform), platform);
+    if (!crop) return null;
 
-  await sharp(imagePath)
-    .extract({ left: crop.left, top: crop.top, width: crop.width, height: crop.height })
-    .png()
-    .toFile(outPath);
-  // Prove the file exists and is non-trivial before promising it to a retry.
-  const stat = await fsp.stat(outPath);
-  if (stat.size < 1024) throw new Error(`Suspiciously small crop: ${outPath} (${stat.size} bytes)`);
-  return crop;
+    const cropped = await sharp(source)
+      .extract({ left: crop.left, top: crop.top, width: crop.width, height: crop.height })
+      .png()
+      .toBuffer();
+    // Prove the crop is non-trivial before promising it to a retry.
+    if (cropped.length < 1024) {
+      const size = cropped.length;
+      zeroBuffer(cropped);
+      throw new Error(`Suspiciously small crop: ${outPath} (${size} bytes)`);
+    }
+    putVolatileImage(outPath, cropped, { adopt: true, derived: true });
+    return crop;
+  } finally {
+    zeroBuffer(source);
+  }
 }
 
 /** `<dir>/<name>-page<ext>` sibling path for a cropped retry image. */

@@ -111,11 +111,12 @@ describe('redaction', () => {
   test('secrets are scrubbed at every tier', () => {
     const dirty = [
       'api_key: sk-abcdef1234567890abcdef', 'Authorization: Bearer abc.def.ghi12345',
+      'x-app-key=supersecretvalue12', 'x-natively-key: supersecretvalue12', 'x-api-key=supersecretvalue12',
       'AKIAIOSFODNN7EXAMPLE', 'password=SuperSecret9', 'postgres://admin:hunter2@db.internal/x',
       '-----BEGIN RSA PRIVATE KEY-----\nMIIE\n-----END RSA PRIVATE KEY-----',
     ].join('\n');
     const clean = redactSecrets(dirty);
-    for (const leak of ['sk-abcdef1234567890abcdef', 'hunter2', 'SuperSecret9', 'MIIE', 'abc.def.ghi12345']) {
+    for (const leak of ['sk-abcdef1234567890abcdef', 'hunter2', 'SuperSecret9', 'MIIE', 'abc.def.ghi12345', 'supersecretvalue12']) {
       assert.ok(!clean.includes(leak), `leaked: ${leak}`);
     }
   });

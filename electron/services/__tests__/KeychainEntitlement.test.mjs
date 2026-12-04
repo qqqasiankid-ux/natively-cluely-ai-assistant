@@ -12,7 +12,7 @@
 // provisioning profile is actually embedded. Re-adding it alone ships an unlaunchable app, and
 // nothing else in CI would catch that (unit CI never signs or executes the .app).
 //
-// To legitimately re-add it: register an App ID for com.apple.corespeechd with Keychain
+// To legitimately re-add it: register an App ID for ai.vexl.assistant with Keychain
 // Sharing, generate a Developer ID provisioning profile, set `mac.provisioningProfile` in
 // electron-builder.signed.cjs, verify a signed build LAUNCHES, then update this test.
 //
@@ -56,12 +56,13 @@ test('no provisioning profile is configured, matching the entitlement set we sig
     're-evaluate keychain-access-groups and update this test together with it');
 });
 
-test('the signed build still bakes nativelySigned for the auto-update path', () => {
+test('the packaged metadata still carries appSigned for the auto-update path', () => {
   // keychainGroupEntitled was removed alongside the entitlement (it existed only to prove the
-  // entitlement shipped). nativelySigned is unrelated and must survive.
+  // entitlement shipped). appSigned is unrelated and must survive.
+  const pkg = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8'));
+  assert.equal(pkg.appSigned, true,
+    'package.json must keep appSigned so the packaged app can use the auto-update path');
   const builder = fs.readFileSync(BUILDER, 'utf8');
-  assert.ok(builder.includes('nativelySigned'),
-    'electron-builder.signed.cjs must keep nativelySigned in extraMetadata');
   // Match a real property assignment, not the word appearing in the explanatory comment
   // that replaced it — a substring check here would fail on its own documentation.
   assert.ok(!/^\s*keychainGroupEntitled\s*:/m.test(builder),

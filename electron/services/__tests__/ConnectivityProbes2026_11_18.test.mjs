@@ -3,6 +3,9 @@
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import https from 'node:https';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { createRealProbes } from '../connectivityProbes.ts';
 import { classifyIssuer } from '../connectivityDiagnosis.ts';
 import { makeFakeAvChain } from '../../utils/__tests__/fakeAvChain.mjs';
@@ -68,5 +71,57 @@ describe('the rest', () => {
   test('the issuer found by tls is turned into a fixed name, never echoed', async () => {
     const r = await createRealProbes(base()).tls('localhost', 'builtin');
     assert.equal(classifyIssuer(r.issuer), 'other');
+  });
+});
+
+// rejectUnauthorized:false is allowed in exactly these two probes because nothing
+// secret ever travels on them. Pin that: no application bytes on the TLS probe, and
+// no headers/body beyond a bare HEAD on the control probe.
+describe('unverified TLS is reachability-only', () => {
+  test('tls probe: handshake only, zero application bytes sent', async () => {
+    const received = [];
+    const spy = https.createServer({ key: chain.serverKeyPem, cert: chain.serverPem }, () => {});
+    spy.on('secureConnection', (s) => { s.on('data', (d) => received.push(d)); s.on('error', () => {}); });
+    await new Promise((r) => spy.listen(0, '127.0.0.1', r));
+    try {
+      const r = await createRealProbes({ ...base(), port: spy.address().port }).tls('localhost', 'merged');
+      assert.equal(r.ok, true);
+      await new Promise((r2) => setTimeout(r2, 100));
+      assert.equal(Buffer.concat(received).length, 0, 'the TLS probe must not write to the socket');
+    } finally { await new Promise((r) => spy.close(r)); }
+  });
+
+  test('control probe: a bare HEAD, no credential-bearing header, no body', async () => {
+    const seen = [];
+    const spy = https.createServer({ key: chain.serverKeyPem, cert: chain.serverPem }, (req, res) => {
+      seen.push({ method: req.method, headers: { ...req.headers } });
+      req.resume(); res.writeHead(204); res.end();
+    });
+    await new Promise((r) => spy.listen(0, '127.0.0.1', r));
+    try {
+      const url = `https://localhost:${spy.address().port}/`;
+      await createRealProbes({ ...base(), controlUrls: [url] }).control();
+      assert.equal(seen.length, 1);
+      assert.equal(seen[0].method, 'HEAD');
+      for (const h of ['authorization', 'cookie', 'x-api-key', 'x-natively-key', 'x-app-key', 'x-goog-api-key', 'content-length', 'transfer-encoding']) {
+        assert.equal(seen[0].headers[h], undefined, `${h} must not be sent`);
+      }
+    } finally { await new Promise((r) => spy.close(r)); }
+  });
+
+  test('source pin: only connectivityProbes.ts disables certificate checks anywhere in electron/ (non-test)', () => {
+    const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+    const hits = [];
+    const walk = (d) => {
+      for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+        const p = path.join(d, e.name);
+        if (e.isDirectory()) { if (e.name !== '__tests__' && e.name !== 'node_modules') walk(p); continue; }
+        if (!/\.(ts|cjs|mjs|js)$/.test(e.name) || /\.test\./.test(e.name)) continue;
+        const src = fs.readFileSync(p, 'utf8');
+        if (/rejectUnauthorized\s*:\s*false|NODE_TLS_REJECT_UNAUTHORIZED|ignore-certificate-errors|setCertificateVerifyProc/.test(src)) hits.push(path.relative(root, p).split(path.sep).join('/'));
+      }
+    };
+    walk(root);
+    assert.deepEqual(hits, ['services/connectivityProbes.ts']);
   });
 });

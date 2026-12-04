@@ -1,8 +1,8 @@
 # Privacy Policy
 
-_Last updated: December 4th 2026_
+_Last updated: November 17th 2026_
 
-This policy describes how **Natively** — the desktop application, the **Natively Pro** licensed features, and the **Natively API** managed service — handles your data. We've tried to write it like a person, not a lawyer.
+This policy describes how **Vexl** — the desktop application, the **Vexl Pro** licensed features, and the **Vexl API** managed service — handles your data. We've tried to write it like a person, not a lawyer.
 
 If anything's unclear, email **privacy@heynatively.com**. We aim to reply within 24–72 hours on weekdays.
 
@@ -10,25 +10,25 @@ If anything's unclear, email **privacy@heynatively.com**. We aim to reply within
 
 ## 1. Who we are
 
-Natively is built and operated by a single developer based in **Kochi, Kerala, India**. For the purposes of applicable data-protection law (including India's Digital Personal Data Protection Act, 2023, and the EU General Data Protection Regulation where it applies):
+Vexl is built and operated by a single developer based in **Kochi, Kerala, India**. For the purposes of applicable data-protection law (including India's Digital Personal Data Protection Act, 2023, and the EU General Data Protection Regulation where it applies):
 
-- **Data fiduciary / controller:** Evin John, the developer of Natively.
+- **Data fiduciary / controller:** Evin John, the developer of Vexl.
 - **Contact:** privacy@heynatively.com
 - **Grievance Officer (India IT Rules 2021):** Evin John — privacy@heynatively.com — we acknowledge complaints within 72 hours on weekdays and aim to resolve them within 30 days.
 
-If you're using Natively on behalf of an organisation (under a bulk or team licence), that organisation is a separate data controller for the data of its own users, and you should also consult its own privacy policy.
+If you're using Vexl on behalf of an organisation (under a bulk or team licence), that organisation is a separate data controller for the data of its own users, and you should also consult its own privacy policy.
 
 ---
 
 ## 2. The short version
 
-We've designed Natively to keep as much of your data on your device as possible. In practice that means:
+We've designed Vexl to keep as much of your data on your device as possible. In practice that means:
 
 - **Audio you capture, screen content, transcripts, notes, and meeting history are stored locally on your device** in a SQLite database. They are **not** uploaded to a Natively-operated server, unless you choose to share meeting transcripts to improve Auto Answer (§3.7).
-- When **Apple Speech** is selected, microphone and system audio are transcribed by Apple's on-device speech framework. The audio is not sent to Natively or a cloud speech provider. macOS may contact Apple to download the selected language's speech asset.
+- When **Apple Speech** is selected, microphone and system audio are transcribed by Apple's on-device speech framework. The audio is not sent to Vexl or a cloud speech provider. macOS may contact Apple to download the selected language's speech asset.
 - When you use a cloud AI, speech-to-text, or search feature, **the relevant text or audio leaves your device only to be processed by the provider you've chosen** (e.g., OpenAI, Anthropic, Google, Groq, Deepgram, ElevenLabs, Azure, IBM, Soniox, Alibaba Cloud (Qwen ASR), Tavily). The result comes back to your device.
-- For **paid products** (Natively Pro, Natively API), we **do** store a small amount of operational data on our servers — your license key, hardware identifier, plan, billing email, and quota counters. We need this to make billing and licensing actually work. We do not store the content you generate.
-- For the **Free Trial**, we additionally store anti-abuse signals (rate-limited IP, trial tokens, basic usage counters). The trial **starts by itself** the first time you start a meeting with no AI of your own set up, and the meeting overlay tells you when it does. It then runs for 30 minutes on the clock, across meetings. While it runs, your meetings' audio and your questions are processed through the Natively API (§4.4).
+- For **paid products** (Vexl Pro, Vexl API), we **do** store a small amount of operational data on our servers — your license key, hardware identifier, plan, billing email, and quota counters. We need this to make billing and licensing actually work. We do not store the content you generate.
+- For the **Free Trial**, we additionally store anti-abuse signals (rate-limited IP, trial tokens, basic usage counters). The trial **starts by itself** the first time you start a meeting with no AI of your own set up, and the meeting overlay tells you when it does. It then runs for 30 minutes on the clock, across meetings. While it runs, your meetings' audio and your questions are processed through the Vexl API (§4.4).
 - **Every installation**, paid or not, reports **product-usage events** to our own servers: that the app was opened on a given day, that a meeting was held, which features were used, that a trial was started, that a plan page was opened, and the like. They are **linked to your device and, if you have one, your trial or account**. They cannot contain anything you say, see or type. You can turn them off. See §3.2.1.
 - We **do not sell** your data. We **do not use your content to train AI models**, except the meeting transcripts you choose to share to improve Auto Answer (§3.7). The desktop app also sends anonymous usage events to **Google Analytics**: that the app was opened or closed, which feature or AI model was used, and how long a session lasted. These events never contain anything you say, see or type, and IP addresses are anonymised. We don't use advertising or marketing trackers inside the desktop app.
 
@@ -51,11 +51,11 @@ These never leave your device unless you choose a feature that sends a specific 
 - **Settings &amp; preferences** (stored via `electron-store` in the standard OS application-support directory).
 - **Your custom context files** (resumes, notes, JDs, knowledge base).
 - **Local SQLite database** containing meeting history.
-- **Your bring-your-own-key (BYOK) provider API keys** when you use the desktop app outside the Natively API. These are stored locally on your device. We do not transmit them to our servers, and we strongly recommend keeping your computer protected by full-disk encryption — `electron-store` itself stores its data as readable JSON, so anyone with file-system access to your device could otherwise read those keys.
+- **Your bring-your-own-key (BYOK) provider API keys** when you use the desktop app outside the Vexl API. These are stored locally on your device. We do not transmit them to our servers, and we strongly recommend keeping your computer protected by full-disk encryption — `electron-store` itself stores its data as readable JSON, so anyone with file-system access to your device could otherwise read those keys.
 
 ### 3.2 What we store on our servers — only for paid products and the Free Trial
 
-For Natively Pro, the Natively API, and the Free Trial we maintain a small operational record. Specifically:
+For Vexl Pro, the Vexl API, and the Free Trial we maintain a small operational record. Specifically:
 
 | Data | Purpose | Retained for |
 |---|---|---|
@@ -79,7 +79,7 @@ This applies to the usage ledger too. The ledger records **that** something happ
 through which endpoint, on which model, whether it succeeded, and how much of your quota it
 used. It never records **what** it was about. No prompt text, answer text, résumé or
 job-description content, meeting transcript, document content, clipboard content, keystroke
-or screenshot is written to it, and neither is any provider API key: your Natively key
+or screenshot is written to it, and neither is any provider API key: your Vexl key
 appears only as a one-way hash that cannot be reversed back into the key.
 
 The installation identifier is a random value generated on your device the first time the app
@@ -106,8 +106,8 @@ have a trial or an account, to that trial or account.
 | Data | Purpose | Retained for |
 |---|---|---|
 | Hardware identifier (the same device fingerprint used for trials and licences) and a random installation identifier | Recognise the same device across launches and reinstalls, and tell installations apart | 13 months |
-| Your trial or your Natively account, worked out by our server from the trial token or Natively key the app sends with the request (through the account: your billing email and plan) | Know which trial or customer an event belongs to | 13 months |
-| Usage events — the app was opened for the first time; the app was used on a given day; a getting-started step was shown or completed; a meeting started or ended (including one cut short because the app was closed), how many whole minutes it lasted and how many answers it produced; an answer could not be given, and the kind of reason, chosen from a fixed list (for example: no AI is set up, a key was refused, the request timed out) and never the provider's message; which features you used that day; a card or a locked feature was shown, and what you chose; a free trial was started, or could not be and why; a checkout page was opened, and from which screen; on Settings › Plans & Billing, which plan cards a mouse or pen rested on and for how many whole seconds, and how many times Monthly / Yearly was switched; your answer to the card *What's stopping you?*, one of eight fixed choices, or that you closed it or chose *Don't ask again*; a licence key or API key was entered, and whether it was accepted | Understand how the product is used, where people give up, and what leads to a purchase | 13 months |
+| Your trial or your Vexl account, worked out by our server from the trial token or Vexl key the app sends with the request (through the account: your billing email and plan) | Know which trial or customer an event belongs to | 13 months |
+| Usage events — the app was opened for the first time; the app was used on a given day; a getting-started step was shown or completed; a meeting started or ended (including one cut short because the app was closed), how many whole minutes it lasted and how many answers it produced; an answer could not be given, and the kind of reason, chosen from a fixed list (for example: no AI is set up, a key was refused, the request timed out) and never the provider's message; which features you used that day; a card or a locked feature was shown, and what you chose; a free trial was started, or could not be and why; a checkout page was opened, and from which screen; a licence key or API key was entered, and whether it was accepted | Understand how the product is used, where people give up, and what leads to a purchase | 13 months |
 | The state of the installation at that moment, as yes/no values — whether it is on a trial, has a plan, has a Pro licence, or uses its own AI keys — with the application version and operating system | Compare those groups | 13 months |
 | Country — a two-letter country code that our server works out from the network address the request arrives from | See roughly where in the world the app is in use, and show it per country on our website (see below) | 13 months |
 | Connection check (Usage statistics on) — only when a request to our servers (a key you saved, the Pro check, transcription or another call) cannot reach them: the error code of each step (name lookup, secure handshake with and without your computer's own certificates, our server's answer), whether two public connectivity-check sites loaded, whether a proxy is set (never its address), how many minutes your computer's clock differs from the internet's, how many system certificates were read and added, and, if something re-signed the connection, which security product it is — from a fixed list such as Kaspersky, ESET, Zscaler, or "other" | Tell a blocked connection from a broken one, fix it for you where we can, and count how many people are affected | Same as the events above; at most one report every 30 minutes |
@@ -122,34 +122,19 @@ a database it keeps on its own disk (IP geolocation by [DB-IP](https://db-ip.com
 two-letter country code with the event. The address is not stored and is not sent to anyone for
 this lookup. Nothing finer than the country is kept: no region, city or network.
 
-**Plans & Billing and the purchase question.** While Settings › Plans & Billing is open, the app
-notes which plan cards a mouse or pen rested on (from 0.6 seconds; touch is not counted) and
-reports, when you leave the page, the whole seconds per card, which card held it longest, and how
-many times you switched between Monthly and Yearly. Never where the pointer was, and nothing you
-typed. If you opened a checkout page while you had no paid plan and, at least 2 hours later, still
-have none, the launcher may show a card asking *What's stopping you?* It is never shown during a
-meeting, at most once every 14 days and 3 times in all, and **Don't ask again** stops it for good.
-Each tap sends one event with the plan and screen of that checkout: the answer you pick, one of
-eight fixed choices (for example "Too expensive" or "Still trying it"); or that you chose **Not
-now** or closed the card; or that you chose **Don't ask again**. There is no text box. To know when to ask, the app
-keeps on your device the time, plan and screen of the last checkout it opened, and whether you
-already had a paid plan then. It records that only while Usage statistics is on. If you turn Usage
-statistics off later, the stored checkout stays on your device but is no longer used or sent, the
-card is not shown, and the plan-card seconds are not reported.
-
-**Connection check.** When a Natively key, the Pro check or any other request to our servers fails because they cannot be reached,
+**Connection check.** When a Vexl key, the Pro check or any other request to our servers fails because they cannot be reached,
 the app runs a short check to find out why and tells you the result on your own screen. If the cause is
 a stale certificate stored on your computer, it also undoes that for the session and tries again, and takes the undo back if that did not help. With
 Usage statistics on, the check also asks two public connectivity-check addresses (Cloudflare and Google)
 for nothing but their response, to tell "our servers are blocked" from "your internet is down", with no
 key, no header and no body, and sends the result to us as one more of these fixed events. With Usage
-statistics off, the check makes no request to anyone but Natively and sends us nothing. The report holds
+statistics off, the check makes no request to anyone but Vexl and sends us nothing. The report holds
 names from fixed lists and whole numbers only: no address, no host name, no certificate text, no key and
 nothing you typed. The name of a security product is looked up from a fixed list in the app; anything not
 on the list is reported as "other".
 
 **Diagnostic report (only if you click it).** When the connection check finds something it could not fix,
-Settings › Plans & Billing offers **Send diagnostic report to Natively**. Nothing is sent unless you click
+Settings › Plans & Billing offers **Send diagnostic report to Vexl**. Nothing is sent unless you click
 it. **What's sent** shows the exact text first, and **Copy report** lets you e-mail it to us instead. The
 report is the connection check's result (the same fixed-list names and numbers as above) and the last 400
 lines (at most 60,000 characters) of the app's own log file, `natively_debug.log`. If you have switched on
@@ -175,7 +160,7 @@ computers, never during a meeting) and receives a token that it sends with later
 exists to stop made-up installations being reported to us; it sends nothing about you.
 
 **What gets linked.** Events from one device are joined into one history, so we can see the steps
-one person took. When you start a free trial or use a Natively key, those events are linked to that
+one person took. When you start a free trial or use a Vexl key, those events are linked to that
 trial or account. When you open a checkout page from the app, the link carries your installation
 identifier and the screen you came from, and Dodo Payments returns both to us with the purchase, so
 a purchase is linked to the installation it started from. Your purchase history is part of the same
@@ -213,32 +198,32 @@ When you pair the desktop app with a phone via the Phone Mirror beta feature, a 
 
 ### 3.6 Google Calendar (optional)
 
-Connecting Google Calendar is optional. If you connect it, Natively asks Google for **read-only** access to your name and email address (to show which account is connected), the list of calendars you have turned on, and the events on those calendars. Natively cannot add, change, or delete anything in your calendar.
+Connecting Google Calendar is optional. If you connect it, Vexl asks Google for **read-only** access to your name and email address (to show which account is connected), the list of calendars you have turned on, and the events on those calendars. Vexl cannot add, change, or delete anything in your calendar.
 
 We use this data only for the calendar features you see in the app:
 
 - showing your upcoming meetings, with a Join button that opens the meeting link stored in the event;
 - linking a session you start to the calendar event it belongs to, so the saved notes carry that meeting's title, time, and attendees;
 - naming the speakers in your notes: your own first name and, in a one-to-one meeting, the other attendee's first name;
-- filling in the recipients of a follow-up email, which opens as a draft in your own Gmail. Natively never sends email for you.
+- filling in the recipients of a follow-up email, which opens as a draft in your own Gmail. Vexl never sends email for you.
 
 The app fetches calendar data directly from Google to your device. The sign-in tokens are encrypted with your operating system's secure storage, and the details of an event are kept on your device with the meeting they belong to. Your calendar events are **not** stored on a Natively-operated server. Two things derived from this data leave your device:
 
-- When Natively writes notes, answers, or a follow-up for a meeting, the text it sends to the AI provider you have chosen (see section 4.2; this can be Natively AI) can include the meeting's title and those speaker first names.
+- When Vexl writes notes, answers, or a follow-up for a meeting, the text it sends to the AI provider you have chosen (see section 4.2; this can be Vexl AI) can include the meeting's title and those speaker first names.
 - To show attendee pictures, the app asks Gravatar for an image using a SHA-256 hash of each attendee's email address. The address itself is not sent.
 
-**Limited Use.** Natively's use and transfer of information received from Google APIs adheres to the [Google API Services User Data Policy](https://developers.google.com/terms/api-services-user-data-policy), including the Limited Use requirements. The use of raw or derived user data received from Workspace APIs will adhere to the Google User Data Policy, including the Limited Use requirements. We do not use Google user data, whether raw, aggregated, or derived, to create, train, or improve foundational or generalized AI or machine-learning models, and we do not transfer it to anyone for that purpose. We do not sell it or use it for advertising.
+**Limited Use.** Vexl's use and transfer of information received from Google APIs adheres to the [Google API Services User Data Policy](https://developers.google.com/terms/api-services-user-data-policy), including the Limited Use requirements. The use of raw or derived user data received from Workspace APIs will adhere to the Google User Data Policy, including the Limited Use requirements. We do not use Google user data, whether raw, aggregated, or derived, to create, train, or improve foundational or generalized AI or machine-learning models, and we do not transfer it to anyone for that purpose. We do not sell it or use it for advertising.
 
-You can disconnect at any time in Settings › Calendar, which deletes the stored tokens from your device. You can also remove Natively's access from your [Google Account](https://myaccount.google.com/permissions).
+You can disconnect at any time in Settings › Calendar, which deletes the stored tokens from your device. You can also remove Vexl's access from your [Google Account](https://myaccount.google.com/permissions).
 
 ### 3.7 Sharing meeting transcripts to improve Auto Answer (optional)
 
-Auto Answer is part of Natively Pro. You can also use it **without Pro** if you agree to share the transcripts of the meetings where it runs, so we can teach it when to answer and when to wait. Pro and Free Trial users can choose to share too; for them it is optional. Nothing is shared until you agree in the app, and the app shows you this list before you do.
+Auto Answer is part of Vexl Pro. You can also use it **without Pro** if you agree to share the transcripts of the meetings where it runs, so we can teach it when to answer and when to wait. Pro and Free Trial users can choose to share too; for them it is optional. Nothing is shared until you agree in the app, and the app shows you this list before you do.
 
-- **What is sent:** the full transcript of each meeting in which Auto Answer was on, **including what the other people in the meeting said, what you typed to Natively during the meeting (your questions and anything you pasted), and Natively's AI answers**. Each line carries only whether it is marked as yours (what you said or typed) or as someone else's (what others said, and the AI's answers), and how far into the meeting it came. With it: the meeting mode, its length, the day (not the time), the app version, your operating system, your installation identifier, your licence or trial (if you have one), and the consent version and time you agreed.
+- **What is sent:** the full transcript of each meeting in which Auto Answer was on, **including what the other people in the meeting said, what you typed to Vexl during the meeting (your questions and anything you pasted), and Vexl's AI answers**. Each line carries only whether it is marked as yours (what you said or typed) or as someone else's (what others said, and the AI's answers), and how far into the meeting it came. With it: the meeting mode, its length, the day (not the time), the app version, your operating system, your installation identifier, your licence or trial (if you have one), and the consent version and time you agreed.
 - **Removed on your device before sending:** e-mail addresses, phone numbers, web links and long numbers, and the names the app knows for that meeting (yours, your calendar invitees' and the names shown in the call), which become "[name]". Other names, and everything else that was said or typed, are **not** removed, so the transcripts can still identify you or others.
 - **Never sent:** audio, screenshot images, your notes, meeting titles and calendar events.
-- **If you agreed before 17 November 2026:** the earlier version of this list said AI answers were never sent, but they and your typed questions were sent with the transcript. From Natively 3.2.1 the app asks you again with this list, and shares nothing more until you agree.
+- **If you agreed before 17 November 2026:** the earlier version of this list said AI answers were never sent, but they and your typed questions were sent with the transcript. From Vexl 3.2.1 the app asks you again with this list, and shares nothing more until you agree.
 - **What we use it for:** only to train and test the models behind Auto Answer. We do not sell it, use it for advertising, or publish it. To label and train, we may process it with the service providers we use for that: Anthropic (Claude) to label examples and Modal to run training. Storage is in our database at Supabase (Tokyo region).
 - **Legal basis:** your consent for your own data. For the other people in the meeting, our legitimate interest in improving Auto Answer, with the safeguards above; you must tell them where the law requires it (Terms §10.1).
 - **How long we keep it:** at most **2 years** from when we received it.
@@ -250,17 +235,17 @@ Auto Answer is part of Natively Pro. You can also use it **without Pro** if you 
 
 This is the most important section of the policy, so it's spelled out in detail.
 
-When you use a feature that calls a third-party provider, the relevant input — usually a transcript, a prompt, or an audio chunk — is sent **directly from your device to that provider** to be processed, and the provider's response is sent back to your device. We do not relay this content through our servers (with one exception: the Natively API, where we relay through our infrastructure to provide a single managed endpoint).
+When you use a feature that calls a third-party provider, the relevant input — usually a transcript, a prompt, or an audio chunk — is sent **directly from your device to that provider** to be processed, and the provider's response is sent back to your device. We do not relay this content through our servers (with one exception: the Vexl API, where we relay through our infrastructure to provide a single managed endpoint).
 
 The data sent to a provider is **not anonymised** — transcripts and prompts contain whatever you spoke or typed, including names, places, employer details, and the content of conversations. Please be mindful of what you send to a provider, just as you would be with any cloud service.
 
 ### 4.1 Speech-to-text providers
 
-**Apple Speech** and the local Whisper models process captured audio on your device. Apple Speech uses the speech assets managed by macOS; the operating system may contact Apple to download a language asset the first time it is needed, but Natively does not send captured audio to Apple for transcription.
+**Apple Speech** and the local Whisper models process captured audio on your device. Apple Speech uses the speech assets managed by macOS; the operating system may contact Apple to download a language asset the first time it is needed, but Vexl does not send captured audio to Apple for transcription.
 
 If you select a cloud speech-to-text provider instead, audio chunks may be sent to one of:
 
-- **Natively STT** (operated by us, billed via the Natively API)
+- **Vexl STT** (operated by us, billed via the Vexl API)
 - **Google Cloud Speech-to-Text**
 - **Groq** (Whisper via Groq)
 - **OpenAI** (Whisper)
@@ -277,7 +262,7 @@ Each of these providers has its own privacy policy and data-retention behaviour.
 
 Depending on your settings, prompts and transcripts may be sent to one of:
 
-- **Natively AI** (operated by us, billed via the Natively API; routes to one or more underlying models)
+- **Vexl AI** (operated by us, billed via the Vexl API; routes to one or more underlying models)
 - **OpenAI** (GPT family) — does not train on API data by default
 - **Anthropic** (Claude family) — does not train on API data by default
 - **Google** (Gemini family) — different defaults for free-tier vs paid; see Google's terms
@@ -292,9 +277,9 @@ The search feature (where enabled) calls **Tavily** or, where you've configured 
 
 ### 4.4 Natively-managed services
 
-When you use the **Natively API** (instead of BYOK), your inputs flow through our infrastructure to one or more of the providers listed above, and the response flows back. We do **not** persist the content of these requests. We do log request metadata (timestamp, plan, quota usage, status) for billing, abuse prevention, and quality monitoring; that metadata is retained for up to 90 days.
+When you use the **Vexl API** (instead of BYOK), your inputs flow through our infrastructure to one or more of the providers listed above, and the response flows back. We do **not** persist the content of these requests. We do log request metadata (timestamp, plan, quota usage, status) for billing, abuse prevention, and quality monitoring; that metadata is retained for up to 90 days.
 
-The **free trial** uses the Natively API in the same way. It starts by itself when you start a meeting and have no AI of your own set up (no provider key, no local model, no Natively key), and lasts 30 minutes from that moment, whether that is one meeting or several. The welcome screen says this before your first meeting, and the meeting overlay says it again at the moment the trial starts, with a button that opens AI Providers so you can use your own keys instead. If you have set up your own AI, no trial is started.
+The **free trial** uses the Vexl API in the same way. It starts by itself when you start a meeting and have no AI of your own set up (no provider key, no local model, no Vexl key), and lasts 30 minutes from that moment, whether that is one meeting or several. The welcome screen says this before your first meeting, and the meeting overlay says it again at the moment the trial starts, with a button that opens AI Providers so you can use your own keys instead. If you have set up your own AI, no trial is started.
 
 ---
 
@@ -308,28 +293,12 @@ By using the Service you acknowledge that your data may be transferred to and pr
 
 ## 6. Cookies and the website
 
-The Natively desktop application does **not** use cookies (it isn't a web app). The marketing website at **heynatively.com** may use:
+The Vexl desktop application does **not** use cookies (it isn't a web app). The marketing website at **natively.software** may use:
 
 - **Essential cookies** required for the site to function (e.g., session, CSRF, language).
-- **Google Analytics cookies** (`_ga`) to count visits and see which pages are read.
-- **Google Ads cookies** (`_gcl_au`, and the ad click identifier when you arrive from one of our Google ads) to learn when a visit from one of our ads leads to a download. Google may also use them to show our ads to people who have visited the site.
-- **An affiliate referral cookie** for our affiliate program, run with **Affonso**. It is set only when you arrive through an affiliate's link, and it keeps a referral identifier for **30 days** so that the affiliate is credited if you buy. When it is set, the address you arrived from, your browser's user agent, any campaign tags in the link, and your IP address (from which Affonso works out your country) are sent to Affonso. These requests go through heynatively.com/r rather than to Affonso directly. If you then buy, on the website or from inside the app, the referral identifier is passed to Dodo Payments with the purchase, and Affonso learns of the sale from Dodo to work out the affiliate's commission. Visitors who did not come through an affiliate's link are not tracked by it.
+- **Analytics cookies** to understand which pages are visited (the specific tool, if any, is documented on the website's cookie banner).
 
-If you visit from the European Economic Area, the UK or Switzerland, the Google cookies are not set until you accept them on the cookie banner. Until then Google receives only cookieless signals that carry no identifier (Google's Consent Mode). Elsewhere they are set when the page loads.
-
-You can change your choice at any time with **Cookie settings** on the website. Declining removes the Google cookies already set. You can also block cookies in your browser, and manage how Google personalizes ads in [My Ad Center](https://myadcenter.google.com).
-
-**Pricing analytics on this website.** On the pricing page, and wherever the website shows a plan or a checkout button, it sends a few events to our own servers so we can see how people weigh the plans. There is no name, email address or free text in them. They record:
-
-- which plan cards were on screen and which one a mouse or pen rested on, and for roughly how many seconds;
-- switches between Monthly and Yearly, and presses of a checkout button, with the plan it was for;
-- that the refund answer in the pricing questions ("Can I cancel?") was opened;
-- if you come back within 7 days of pressing a checkout button, your answer to *What stopped you from buying?*, which is one of eight fixed choices, or that you closed the question;
-- the page it happened on and whether you use a desktop, phone or tablet, and the country, which the server looks up from your connection address. We do not store the address.
-
-The events carry a random **visit id**, made for each browser tab and kept in that tab only. When you press a checkout button, the visit id is added to the checkout link, so that a purchase can be matched to the visit that led to it. A random **browser id** is also kept in your browser for **30 days**, so that a return visit can be recognised and the question above can be asked. Next to it your browser keeps two small notes for the same purpose: which plan's checkout button you last pressed, with the time and the visit id, and when the question was last shown, so that it is asked at most once every 14 days. The two notes stay in your browser and are not sent. The browser id and the notes are **not set** where the cookie banner asks for consent, until you accept. If you decline later, they are not used or sent, and they are deleted the next time you open a page with prices. Without the browser id we use the visit id alone, and the question is not asked. These events are kept for **400 days** and then deleted.
-
-Apart from Google Ads and the affiliate referral cookie, we do not run third-party advertising trackers or remarketing pixels.
+We do not run third-party advertising trackers or remarketing pixels.
 
 ---
 
@@ -351,9 +320,9 @@ We request the minimum necessary set for the features you've enabled.
 
 We follow industry-standard practices for the limited data we do hold:
 
-- **In transit:** all communication with our license server, the Natively API, and any third-party provider is over **HTTPS / TLS**. The desktop app rejects unencrypted endpoints for these services.
+- **In transit:** all communication with our license server, the Vexl API, and any third-party provider is over **HTTPS / TLS**. The desktop app rejects unencrypted endpoints for these services.
 - **At rest (on our servers):** the metadata we store (license keys, hardware IDs, billing email, quota counters) sits behind authentication on managed infrastructure. Backups are encrypted at rest.
-- **At rest (on your device):** local data (the SQLite meeting database, transcripts, settings via `electron-store`) is **not** encrypted by Natively at the application layer. Please use full-disk encryption (FileVault on macOS, BitLocker on Windows, LUKS on Linux) to protect your local data.
+- **At rest (on your device):** local data (the SQLite meeting database, transcripts, settings via `electron-store`) is **not** encrypted by Vexl at the application layer. Please use full-disk encryption (FileVault on macOS, BitLocker on Windows, LUKS on Linux) to protect your local data.
 - **Secrets in code:** API keys and secrets are never embedded in shipped builds.
 - **Access:** as a single-developer project, server-side data is accessible only to the developer, and only for legitimate operational purposes (handling support requests, debugging billing issues, fraud prevention).
 
@@ -395,7 +364,7 @@ By using paid products you'll receive **operational emails** related to your pur
 
 ## 12. Source transparency
 
-The desktop application source is available on GitHub at <https://github.com/evinjohnn/natively-cluely-ai-assistant> under the Natively Personal Use Source License v1.0. You are welcome to audit the code to verify the claims in this policy.
+The desktop application source is available on GitHub at <https://github.com/evinjohnn/natively-cluely-ai-assistant> under the Vexl Personal Use Source License v1.0. You are welcome to audit the code to verify the claims in this policy.
 
 A small caveat: source availability does **not** by itself guarantee that the binaries we distribute are byte-for-byte produced from that source — reproducible builds are a separate effort we don't currently provide. If you require reproducible binaries, build from source.
 

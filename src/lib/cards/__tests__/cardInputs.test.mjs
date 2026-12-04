@@ -13,7 +13,7 @@ test('no sources: an empty patch', () => {
 test('credentials: Natively key and own AI keys', () => {
   assert.deepEqual(cardInputsFromSources({ creds: { hasNativelyKey: true } }), { hasNativelyKey: true, hasOwnAiKey: false });
   for (const flag of ['hasGeminiKey', 'hasGroqKey', 'hasOpenaiKey', 'hasClaudeKey', 'hasDeepseekKey', 'hasNvidiaNimKey',
-    'hasOpenrouterKey', 'hasFluxionKey', 'hasNinerouterKey', 'hasLitellmBaseURL', 'hasOpencodeKey']) {
+    'hasOpenrouterKey', 'hasFluxionKey', 'hasNinerouterKey', 'hasLitellmBaseURL']) {
     assert.equal(cardInputsFromSources({ creds: { [flag]: true } }).hasOwnAiKey, true, flag);
   }
   assert.equal(cardInputsFromSources({ creds: { hasDeepgramKey: true, hasSonioxKey: true } }).hasOwnAiKey, false, 'speech keys are not AI keys');
@@ -86,26 +86,4 @@ test('planTier: the plan the usage reports wins over the stored licence plan', (
   assert.equal(cardInputsFromSources({ licence: { isPremium: true, plan: 'pro' }, usage: { ok: false, plan: 'max' } }).planTier, 'pro', 'a failed usage read proves nothing');
   assert.equal(cardInputsFromSources({ licence: { isPremium: true, plan: 'lifetime' }, usage: { ok: true, plan: 'standard', quota } }).planTier, 'other');
   assert.equal(cardInputsFromSources({ licence: { isPremium: false }, usage: { ok: true, plan: 'max', quota } }).planTier, 'free', 'not paying: free, whatever the key says');
-});
-
-// 2026-12-04: the purchase survey card reads the last checkout main remembers.
-// It is passed on only with the licence and the credentials of the same read:
-// without them planTier stays at its default 'free' and the card could ask
-// someone who has paid.
-test('lastCheckout passes through with licence and creds; "no checkout yet" is null; a missing source leaves it out', () => {
-  const lastCheckout = { at: 1764800000000, product: 'api_pro', surface: 'trial_card', paidAtCheckout: false };
-  const creds = { hasNativelyKey: true };
-  const licence = { isPremium: false };
-  assert.deepEqual(cardInputsFromSources({ creds, licence, lastCheckout }).lastCheckout, lastCheckout);
-  assert.equal(cardInputsFromSources({ creds, licence, lastCheckout: null }).lastCheckout, null);
-  assert.ok(!('lastCheckout' in cardInputsFromSources({ creds, licence, lastCheckout: undefined })));
-  assert.deepEqual(cardInputsFromSources({}), {});
-});
-
-test('lastCheckout waits for the plan: no licence or no creds in the same read → no lastCheckout key', () => {
-  const lastCheckout = { at: 1764800000000, product: 'api_pro', surface: 'trial_card', paidAtCheckout: false };
-  assert.ok(!('lastCheckout' in cardInputsFromSources({ creds: { hasNativelyKey: true }, lastCheckout })), 'creds but no licence');
-  assert.ok(!('lastCheckout' in cardInputsFromSources({ licence: { isPremium: true, plan: 'pro' }, lastCheckout })), 'licence but no creds');
-  assert.ok(!('lastCheckout' in cardInputsFromSources({ lastCheckout })), 'neither');
-  assert.ok(!('lastCheckout' in cardInputsFromSources({ creds: { hasNativelyKey: true }, lastCheckout: null })), 'null waits too');
 });

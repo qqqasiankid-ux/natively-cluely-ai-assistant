@@ -216,7 +216,7 @@ test('the settings UI is a single toggle, with no leftover level control', () =>
 test('the export handler collects all four artifact kinds', () => {
   const src = read('electron/ipcHandlers.ts');
   assert.match(src, /safeHandle\('export-debug-logs'/);
-  assert.match(src, /natively_debug\.log\.prev/, 'the prior session is where a crash lives');
+  assert.match(src, /app_debug\.log\.prev/, 'the prior session is where a crash lives');
   assert.match(src, /system-info\.json/);
   assert.match(src, /shell\.showItemInFolder/);
   // Cross-platform: no hardcoded platform paths in the export path.

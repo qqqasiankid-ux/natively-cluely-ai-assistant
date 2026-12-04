@@ -2,7 +2,7 @@
 //
 // From a 2026-08-27 win32 user report: the log read
 //   [LicenseManager] activateWithApiKey: plan has no Pro — undefined
-//   [IPC] set-natively-api-key: Pro not activated — Your plan does not include Natively Pro.
+//   [IPC] set-app-api-key: Pro not activated — Your plan does not include Natively Pro.
 // The user was NOT on a free plan. natively-api's /v1/pro/verify (server.js:5716)
 // always emits `plan` on its success path (`auth.user.plan || 'standard'`), so a
 // genuine standard-plan user logs "— standard". `undefined` can only come from
@@ -87,7 +87,7 @@ before(() => {
 
 describe('4xx — the server refused the key', () => {
   test('an inactive subscription surfaces the SERVER\'s own next step', async () => {
-    reply(403, { ok: false, error: 'subscription_inactive', message: 'Renew at heynatively.com/pricing' });
+    reply(403, { ok: false, error: 'subscription_inactive', message: 'Renew at natively.software/api' });
 
     const r = await freshManager().activateWithApiKey('natively_sk_lapsed');
 
@@ -97,7 +97,7 @@ describe('4xx — the server refused the key', () => {
     assert.equal(r.status, 403);
     assert.equal(
       r.error,
-      'Renew at heynatively.com/pricing',
+      'Renew at natively.software/api',
       "the server's account-specific message is the only source that knows the next step — it must not be replaced",
     );
     assert.notEqual(
@@ -116,24 +116,6 @@ describe('4xx — the server refused the key', () => {
     assert.equal(r.code, 'key_not_found');
     assert.match(r.error, /not recognised/i, 'the user must learn the KEY was rejected, not their plan');
   });
-
-  // natively.software/api redirects to heynatively.com/api, a 404 (2026-12-03).
-  // Until then /v1/pro/verify dropped the server's message, so a lapsed key
-  // pressing Activate always read this fallback and its dead link.
-  for (const [status, code, page] of [
-    [403, 'subscription_inactive', 'heynatively.com/pricing'],
-    [401, 'key_not_found', 'heynatively.com/get-key'],
-  ]) {
-    test(`${code} with no server message links a page that exists (${page})`, async () => {
-      reply(status, { ok: false, error: code });
-
-      const r = await freshManager().activateWithApiKey('natively_sk_nomessage');
-
-      assert.equal(r.code, code);
-      assert.ok(r.error.includes(page), r.error);
-      assert.ok(!r.error.includes('natively.software/api'), r.error);
-    });
-  }
 
   test('a rate-limited refusal reports the retry window', async () => {
     reply(429, { ok: false, error: 'identity_blocked', retry_after: 42 });

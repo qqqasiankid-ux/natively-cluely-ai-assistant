@@ -3,10 +3,9 @@ import { createPortal } from 'react-dom';
 import { useT } from '../i18n';
 import {
     Github, Twitter, Linkedin, Instagram, Send, Star, Bug, Mail, Heart,
-    Smartphone,
+    Smartphone, Camera,
     LayoutGrid, Search, FileText, PlayCircle,
     HardDrive, Sliders, Lock, ArrowRight, Check, HandCoins,
-    FolderGit2, MonitorOff, SquareTerminal,
 } from 'lucide-react';
 import { ProfileIntelligenceIcon } from './ProfileIntelligenceIcon';
 import { AutoAnswerIcon } from './AutoAnswerIcon';
@@ -25,6 +24,7 @@ import { SETTINGS_BTN, SettingsRow, SettingsSectionHeading } from './settings/Se
 // The learn-more hover (.t-learn), shared with Plans' "Open" / "Email" actions.
 import './settings/HowItWorksRefund.css';
 import ReviewModal from './ReviewModal';
+import { brandOrNeutral } from '../lib/brandLabel.ts';
 
 // Built from the AI Providers panel's `.aip-*` system (the same one Retrieval
 // adopts), so About reads as part of Settings rather than its own UI: aip-card
@@ -85,18 +85,12 @@ interface AboutItem { title: string; body: string; badge?: string; Icon: AboutIc
 // finding appears, sent only when the person chooses), and one Natively key that
 // moves AI, speech and search to Natively API (PR #767, pack-switch-to-natively).
 // Answer length, the speech-model row and "Packs keep working" moved out to keep five.
-// 3.3 (2026-12-01), the owner's picks from the commits since v3.2.1: Auto
-// Answer decider student v5 (87bbc0550), GitHub repos as interview sources
-// (#781, Profile Intelligence › Project Intel since be70e3d14), hide while the
-// screen is mirrored in Undetectable (#630, macOS CGDisplayIsInMirrorSet,
-// Windows Duplicate), show/hide from the phone mirror page (#667), and the
-// HackerRank/LeetCode run result in the page capture (#646).
 const WHATS_NEW: AboutItem[] = [
-    { title: 'Better Auto Answer model', body: 'A new on-device model decides more accurately which questions to answer. In Intelligence.', Icon: AutoAnswerIcon },
-    { title: 'Your projects in interviews', body: 'Add your GitHub repos and answers draw on your real work. In Profile Intelligence › Project Intel.', Icon: FolderGit2 },
-    { title: 'Hidden on shared screens', body: 'In Undetectable mode, Natively hides while your screen is mirrored to a projector or TV, and comes back after.', Icon: MonitorOff },
-    { title: 'Show and hide from your phone', body: 'The phone mirror page can show or hide Natively on your computer.', Icon: Smartphone },
-    { title: 'Run results in page capture', body: "On HackerRank and LeetCode, the capture also includes your code's run result and errors.", Icon: SquareTerminal },
+    { title: 'Send a diagnostic report', body: 'If ' + brandOrNeutral('Natively') + ' cannot reach its servers, ' + brandOrNeutral('Natively API', 'Managed API') + ' settings can send a report with a masked log.', Icon: Bug },
+    { title: 'One ' + brandOrNeutral('Natively') + ' key', body: 'A pack or plan key runs AI, speech and search on ' + brandOrNeutral('Natively API', 'Managed API') + '. Clearing it puts your settings back.', Icon: HandCoins },
+    { title: 'Smarter Auto Answer', body: 'An on-device model decides which questions to answer. In Intelligence.', Icon: AutoAnswerIcon },
+    { title: 'Faster screenshot answers', body: 'Answers start about twice as fast, and you choose the question. In Overlay.', Icon: Camera },
+    { title: 'Answers on your phone', body: 'Every overlay answer streams live to your paired phone.', Icon: Smartphone },
 ];
 
 // Compressed 2026-09-25 at the owner's request. Not numbered: they are not a
@@ -111,8 +105,8 @@ const HOW_IT_WORKS: AboutItem[] = [
 // The last "How it works" row points at Setup & Help. It promises a recording
 // only where Setup & Help shows one (helpContent.mjs `clips.answer`: macOS);
 // elsewhere Setup & Help opens on the answer-flow figure and its guides.
-const SEE_IT_RECORDING: AboutItem = { title: 'See it in action', body: 'A recording of Natively answering a question.', Icon: PlayCircle, go: { tab: 'help', label: 'Setup & Help' } };
-const SEE_IT_GUIDES: AboutItem = { title: 'Setup and guides', body: 'Every part of Natively, step by step.', Icon: PlayCircle, go: { tab: 'help', label: 'Setup & Help' } };
+const SEE_IT_RECORDING: AboutItem = { title: 'See it in action', body: 'A recording of ' + brandOrNeutral('Natively') + ' answering a question.', Icon: PlayCircle, go: { tab: 'help', label: 'Setup & Help' } };
+const SEE_IT_GUIDES: AboutItem = { title: 'Setup and guides', body: 'Every part of ' + brandOrNeutral('Natively') + ', step by step.', Icon: PlayCircle, go: { tab: 'help', label: 'Setup & Help' } };
 
 function helpShowsRecording(): boolean {
     const platform = isMac ? 'darwin' : isWindows ? 'win32' : null;
@@ -356,13 +350,13 @@ export const AboutSection: React.FC<AboutSectionProps> = ({ onNavigate, onOpenMo
     // follow, then report, then write, then pay — so the order reads as
     // intentional rather than as a sort. Re-measure if a label changes.
     const actions = [
-        { title: t('Star on GitHub'), body: t('Love Natively? Support us by starring the repo.'), action: actionButton(t('Star'), REPO_URL, Star, 'group-hover:text-[#E3B341]') },
+        { title: t('Star on GitHub'), body: t('Love ' + brandOrNeutral('Natively') + '? Support us by starring the repo.'), action: actionButton(t('Star'), REPO_URL, Star, 'group-hover:text-[#E3B341]') },
         { title: t('Telegram'), body: t('Early betas, direct help from the community, and usage tips.'), action: actionButton(t('Join'), 'https://t.me/nativelyaichat', Send, 'group-hover:text-sky-500') },
         { title: t('LinkedIn'), body: t('Follow the climb to the top of AI note-taking assistants.'), action: actionButton(t('Follow'), 'https://www.linkedin.com/company/nativley-ai', Linkedin, 'group-hover:text-sky-600') },
         { title: t('Report an Issue'), body: t('Found a bug? Let us know so we can fix it.'), action: actionButton(t('Report'), `${REPO_URL}/issues`, Bug, 'group-hover:text-red-500', false) },
-        { title: t('Affiliate Program'), body: t('Recommend Natively and earn a commission on every sale.'), action: actionButton(t('Affiliate'), AFFILIATE_URL, HandCoins, 'group-hover:text-emerald-500', false) },
+        { title: t('Affiliate Program'), body: t('Recommend ' + brandOrNeutral('Natively') + ' and earn a commission on every sale.'), action: actionButton(t('Affiliate'), AFFILIATE_URL, HandCoins, 'group-hover:text-emerald-500', false) },
         { title: t('Get in Touch'), body: t('Open for professional collaborations and job offers.'), action: actionButton(t('Contact Me'), 'mailto:evin@heynatively.com', Mail, 'group-hover:text-accent-primary', false) },
-        { title: t('Support Development'), body: t('Natively is independent source-available software.'), action: actionButton(t('Support Project'), DONATE_URL, Heart, 'group-hover:text-pink-500') },
+        { title: t('Support Development'), body: t(brandOrNeutral('Natively') + ' is independent source-available software.'), action: actionButton(t('Support Project'), DONATE_URL, Heart, 'group-hover:text-pink-500') },
     ];
 
     // A row's glyph (neutral, the tile's own colour), and the button that takes
@@ -401,7 +395,7 @@ export const AboutSection: React.FC<AboutSectionProps> = ({ onNavigate, onOpenMo
                     className={isMac ? 'w-[88px] h-[88px]' : 'w-[76px] h-[76px] my-1.5'}
                     draggable={false}
                 />
-                <h2 className="mt-2 text-[22px] leading-7 font-bold tracking-[-0.02em] text-text-primary">Natively</h2>
+                <h2 className="mt-2 text-[22px] leading-7 font-bold tracking-[-0.02em] text-text-primary">{brandOrNeutral('Natively')}</h2>
                 <div className="mt-0.5 text-xs text-text-secondary tabular-nums select-text">{versionLine}</div>
             </header>
 
@@ -430,7 +424,7 @@ export const AboutSection: React.FC<AboutSectionProps> = ({ onNavigate, onOpenMo
 
             <section>
                 <SettingsSectionHeading
-                    title={t('How Natively Works')}
+                    title={t('How ' + brandOrNeutral('Natively') + ' Works')}
                     subtitle={t('From the conversation to the answer.')}
                 />
                 <div className={ROW_GROUP}>
@@ -458,12 +452,12 @@ export const AboutSection: React.FC<AboutSectionProps> = ({ onNavigate, onOpenMo
             <section>
                 <SettingsSectionHeading
                     title={t('Reviews')}
-                    subtitle={t('Tell us how Natively is working for you.')}
+                    subtitle={t('Tell us how ' + brandOrNeutral('Natively') + ' is working for you.')}
                 />
                 <div className={ROW_GROUP}>
                     <SettingsRow
                         icon={<Star size={20} />}
-                        title={t('Rate Natively')}
+                        title={t('Rate ' + brandOrNeutral('Natively'))}
                         description={hasReviewed
                             ? t('This install has already sent a review. Thank you.')
                             : t('A star rating and a few words, if you like.')}
@@ -499,7 +493,7 @@ export const AboutSection: React.FC<AboutSectionProps> = ({ onNavigate, onOpenMo
                 indented — that is the duplicate-icon fix, not an oversight. */}
             <section>
                 <SettingsSectionHeading
-                    title={t('About Natively')}
+                    title={t('About ' + brandOrNeutral('Natively'))}
                     subtitle={t('Designed to be invisible, intelligent, and trusted.')}
                 />
                 <div className={ROW_GROUP}>

@@ -156,7 +156,9 @@ describe('the screen record through the service', () => {
   };
   const use = (helperInstance) => { h = helperInstance; globalThis.__nativelyGetLLMHelper = () => h; };
   const understand = (userAction, mode = 'vision_first') => {
-    const shot = path.join(userData, `selected-record-${++n}.png`);
+    const shotDir = path.join(userData, 'screenshots');
+    fs.mkdirSync(shotDir, { recursive: true });
+    const shot = path.join(shotDir, `selected-record-${++n}.png`);
     fs.writeFileSync(shot, renderDigitsPng(String(3000 + n)));          // a new image each time: no cache hit
     return svc.understand({ imagePaths: [shot], userAction, transcript: 'q', screenUnderstandingMode: mode, providerPolicy: { allowScreenshots: true, localOnly: mode === 'private_vision' } });
   };
@@ -274,7 +276,9 @@ describe('the screen record through the service', () => {
     // Code review, 2026-10-24: frames every 10-30 s of other people's screens
     // would share a rate-limited personal account with the live answers.
     use(selectedHelper());
-    const shot = path.join(userData, `selected-record-${++n}.png`);
+    const shotDir = path.join(userData, 'screenshots');
+    fs.mkdirSync(shotDir, { recursive: true });
+    const shot = path.join(shotDir, `selected-record-${++n}.png`);
     fs.writeFileSync(shot, renderDigitsPng(String(3000 + n)));
     const result = await svc.understand({ imagePaths: [shot], userAction: 'transcribe', allowOAuthRecord: false, transcript: 'q', screenUnderstandingMode: 'vision_first', providerPolicy: { allowScreenshots: true } });
     assert.notEqual(result.status, 'available');

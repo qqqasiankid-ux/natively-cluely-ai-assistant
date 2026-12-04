@@ -46,6 +46,7 @@ import {
 import { getMeetingInterfaceTheme, resolveMeetingInterfaceTheme, setMeetingInterfaceTheme, type MeetingInterfaceTheme } from '../lib/meetingInterfaceTheme';
 import { setGenieAnimationEnabled, useGenieAnimationEnabled } from '../lib/genieAnimationSetting';
 import { setKeepOverlaySizeEnabled, useKeepOverlaySizeEnabled } from '../lib/overlaySizeSetting';
+import { applyExamModeToggle } from '../lib/applyExamMode';
 import { KeyRecorder } from './ui/KeyRecorder';
 import { useConfirmDialog } from './ui/ConfirmDialog';
 import { ModelSelectorLabel } from './ui/ModelSelectorLabel';
@@ -62,6 +63,7 @@ import icon from './icon.png';
 import { WELCOME_BUTTON_TOKENS } from './onboarding/welcomeButtonTokens';
 import { isPlansTab, plansViewTransition } from '../lib/funnel/plansViewed.mjs';
 import { plansVisit } from '../lib/funnel/plansVisit.mjs';
+import { brandOrNeutral } from '../lib/brandLabel.ts';
 
 // Process Disguise tiles: Liquid Glass fed this card's own tokens. `.lg-action`
 // otherwise reads the legacy action blue, and `.lg-clear`'s defaults are the
@@ -740,7 +742,37 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
             </span>
         ) : null
     );
-    const [isUndetectable, setIsUndetectable] = useState(false);
+    const [isUndetectable, setIsUndetectable] = useState(() => {
+        try { return localStorage.getItem('natively_undetectable') === 'true'; } catch { return false; }
+    });
+    const [examMode, setExamMode] = useState(() => {
+        try { return localStorage.getItem('natively_exam_mode') === 'true'; } catch { return false; }
+    });
+    const [useGroqFastText, setUseGroqFastTextState] = useState(() => {
+        try { return localStorage.getItem('natively_groq_fast_text') === 'true'; } catch { return false; }
+    });
+    const setUseGroqFastText = (on: boolean) => {
+        setUseGroqFastTextState(on);
+        try { localStorage.setItem('natively_groq_fast_text', String(on)); } catch { /* storage unavailable */ }
+    };
+    const [examError, setExamError] = useState('');
+    const [examLoading, setExamLoading] = useState(false);
+    const [stealthProxy, setStealthProxy] = useState('');
+    const [deliveryMode, setDeliveryMode] = useState('');
+    const [preflightResults, setPreflightResults] = useState<Array<{ name: string; ok: boolean; detail?: string }>>([]);
+    const [showPreflight, setShowPreflight] = useState(false);
+
+    const runPreflight = async () => {
+        try {
+            const results = await window.electronAPI?.examPreflightCheck?.();
+            const checks = Array.isArray(results) ? results : Array.isArray(results?.checks) ? results.checks : [];
+            if (checks.length > 0) {
+                setPreflightResults(checks);
+                setShowPreflight(true);
+                setTimeout(() => setShowPreflight(false), 20000);
+            }
+        } catch { /* preflight unavailable */ }
+    };
     const [isMousePassthrough, setIsMousePassthrough] = useState(false);
     const [disguiseMode, setDisguiseMode] = useState<'terminal' | 'settings' | 'activity' | 'none'>('none');
     const [openOnLogin, setOpenOnLogin] = useState(false);
@@ -781,6 +813,11 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
     const [verboseLogging, setVerboseLogging] = useState(false);
     // On unless the user turned it off; the main process is the source of truth.
     const [usageStatistics, setUsageStatistics] = useState(true);
+    // BYOK-only: managed-backend calls are answered locally; only own keys used.
+    const [byokOnly, setByokOnly] = useState(false);
+    // Estimated tokens one meeting may spend on AI; 0 = unlimited.
+    const [sessionTokenCap, setSessionTokenCap] = useState(0);
+    const [sessionBudget, setSessionBudget] = useState<{ spentTokens: number; capTokens: number; refusedCalls: number } | null>(null);
     const [showVerboseToast, setShowVerboseToast] = useState(false);
     const verboseToastTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
     const [exportingLogs, setExportingLogs] = useState(false);
@@ -848,10 +885,20 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
 
             // Fetch true initial state from main process
             window.electronAPI?.getUndetectable?.().then(setIsUndetectable).catch(() => { });
+            window.electronAPI?.getExamMode?.().then((on) => setExamMode(on === true)).catch(() => { });
+            window.electronAPI?.getSetting?.('stealthProxy').then((v: unknown) => {
+                if (typeof v === 'string') setStealthProxy(v);
+            }).catch(() => {});
+            window.electronAPI?.getSetting?.('examDeliveryMode').then((v: unknown) => {
+                if (typeof v === 'string') setDeliveryMode(v);
+            }).catch(() => {});
             window.electronAPI?.getOverlayMousePassthrough?.().then(setIsMousePassthrough).catch(() => { });
             window.electronAPI?.getDisguise?.().then(setDisguiseMode).catch(() => { });
             window.electronAPI?.getVerboseLogging?.().then(setVerboseLogging).catch(() => { });
             window.electronAPI?.getUsageStatistics?.().then((v) => setUsageStatistics(v !== false)).catch(() => { });
+            window.electronAPI?.getSetting?.('byokOnly').then((v) => setByokOnly(v === true)).catch(() => { });
+            window.electronAPI?.getSetting?.('sessionTokenCap').then((v) => setSessionTokenCap(Number(v) || 0)).catch(() => { });
+
             window.electronAPI?.getAmbientChatEnabled?.().then(setAmbientChatEnabled).catch(() => { });
             window.electronAPI?.getAutoAnswerEnabled?.().then(setAutoAnswerEnabled).catch(() => { });
             refreshAutoAnswerAccess();
@@ -860,7 +907,14 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
         }
     }, [isOpen]);
 
-
+    // Per-meeting budget readout: poll while Settings is open.
+    useEffect(() => {
+        if (!isOpen) return;
+        const load = () => { window.electronAPI?.getSessionBudget?.().then((b) => setSessionBudget(b ?? null)).catch(() => { }); };
+        load();
+        const timer = setInterval(load, 5000);
+        return () => clearInterval(timer);
+    }, [isOpen]);
 
     useEffect(() => {
         if (window.electronAPI?.onUndetectableChanged) {
@@ -869,6 +923,25 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
             });
             return () => unsubscribe();
         }
+    }, []);
+
+    useEffect(() => {
+        const unsubscribe = window.electronAPI?.onExamModeChanged?.((on: boolean) => {
+            setExamMode(on === true);
+            try { localStorage.setItem('natively_exam_mode', String(on === true)); } catch {}
+        });
+        return () => unsubscribe?.();
+    }, []);
+
+    useEffect(() => {
+        const cleanupProxy = window.electronAPI?.onProxyHealth?.((data: { healthy: boolean }) => {
+            if (!data.healthy) setExamError('Stealth proxy unreachable');
+            else setExamError((prev: string) => prev === 'Stealth proxy unreachable' ? '' : prev);
+        });
+        const cleanupExamErr = window.electronAPI?.onExamError?.((data: { message: string }) => {
+            setExamError(data.message);
+        });
+        return () => { cleanupProxy?.(); cleanupExamErr?.(); };
     }, []);
 
     useEffect(() => {
@@ -2595,7 +2668,7 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                                     onClick={() => window.electronAPI.quitApp()}
                                     className="w-full text-left px-3 py-2 rounded-lg text-sm font-medium text-red-400 hover:bg-red-500/10 transition-colors flex items-center gap-3"
                                 >
-                                    <LogOut size={16} /> {t('Quit Natively')}
+                                    <LogOut size={16} /> {t('Quit ' + brandOrNeutral('Natively'))}
                                 </button>
                             </div>
                         </div>
@@ -2656,7 +2729,7 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                                     <div className="space-y-3.5">
                                         <div data-settings-stagger>
                                             <h3 className="settings-heading text-text-primary mb-1">{t('General settings')}</h3>
-                                            <p className="text-xs text-text-secondary mb-2">{t('Customize how Natively works for you')}</p>
+                                            <p className="text-xs text-text-secondary mb-2">{t('Customize how ' + brandOrNeutral('Natively') + ' works for you')}</p>
 
                                             <div className="rounded-xl border bg-transparent border-transparent divide-y divide-border-subtle/20">
                                             <div className="space-y-0">
@@ -2695,7 +2768,7 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                                                             </h3>
                                                             <p className="text-xs text-text-secondary mt-0.5">
                                                                 <Presence kind="text" id={isUndetectable ? 'undetectable' : 'detectable'}>
-                                                                    {isUndetectable ? t('Natively is currently undetectable by screen-sharing.') : t('Natively is currently detectable by screen-sharing.')}
+                                                                    {isUndetectable ? t(brandOrNeutral('Natively') + ' is currently undetectable by screen-sharing.') : t(brandOrNeutral('Natively') + ' is currently detectable by screen-sharing.')}
                                                                 </Presence>{' '}
                                                                 {/* The underline fades in with the hover rather than snapping on. */}
                                                                 <button onClick={() => window.electronAPI?.openExternal?.('https://natively.software/supportedapps')} className="text-accent-primary underline decoration-transparent hover:decoration-current transition-colors duration-150 ease-out">{t('Supported apps here')}</button>
@@ -2707,13 +2780,105 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                                                         label={t('Undetectable mode')}
                                                         onChange={() => {
                                                             const newState = !isUndetectable;
-                                                            setIsUndetectable(newState);
-                                                            window.electronAPI?.setUndetectable(newState);
-                                                            // Analytics: Undetectable Mode Toggle
-                                                            analytics.trackModeSelected(newState ? 'undetectable' : 'overlay');
+                                                            void (async () => {
+                                                                const result: any = await window.electronAPI?.setUndetectable(newState).catch(() => undefined);
+                                                                const finalState = typeof result === 'object' && result !== null && 'state' in result
+                                                                    ? !!result.state
+                                                                    : newState;
+                                                                setIsUndetectable(finalState);
+                                                                localStorage.setItem('natively_undetectable', String(finalState));
+                                                                // Analytics: Undetectable Mode Toggle
+                                                                analytics.trackModeSelected(finalState ? 'undetectable' : 'overlay');
+                                                            })();
                                                         }}
                                                         className={isUndetectable ? 'bg-accent-primary border border-transparent' : 'bg-bg-toggle-switch border border-border-muted'}
                                                     />
+                                                </div>
+
+                                                {/* Exam Mode — composite of the setters below. Turning it off clears only the flag. */}
+                                                <div className="flex items-center justify-between px-4 py-3">
+                                                    <div className="flex items-center gap-4">
+                                                        <div className="w-10 h-10 bg-bg-settings-tile rounded-lg border border-border-subtle text-text-primary flex items-center justify-center shrink-0">
+                                                            <Shield size={20} />
+                                                        </div>
+                                                        <div>
+                                                            <h3 className="settings-title text-text-primary">{t('Exam Mode')}</h3>
+                                                            <p className="text-xs text-text-secondary mt-0.5">{t('Turns on undetectable, Activity Monitor disguise, content protection, and fast response. Requires stealth proxy. Panic: ') + (isMac ? '⌘' : 'Ctrl') + '+Shift+F12'}</p>
+                                                        </div>
+                                                    </div>
+                                                    <SettingsToggle
+                                                        checked={examMode}
+                                                        label={t('Exam Mode')}
+                                                        disabled={examLoading}
+                                                        onChange={() => {
+                                                            if (examLoading) return;
+                                                            setExamLoading(true);
+                                                            if (!examMode) void runPreflight();
+                                                            void applyExamModeToggle(!examMode, {
+                                                                setUndetectable: setIsUndetectable,
+                                                                setFastResponse: setUseGroqFastText,
+                                                                setExamMode,
+                                                                onRejection: (reason) => {
+                                                                    if (reason === 'stealth-proxy-missing') {
+                                                                        setExamError('Configure a stealth proxy URL first');
+                                                                    } else if (reason === 'settings-write-failed') {
+                                                                        setExamError('Failed to save exam mode setting');
+                                                                    } else {
+                                                                        setExamError('Exam mode activation failed');
+                                                                    }
+                                                                    setTimeout(() => setExamError(''), 5000);
+                                                                },
+                                                            }).finally(() => setExamLoading(false));
+                                                        }}
+                                                        className={examMode ? 'bg-accent-primary border border-transparent' : 'bg-bg-toggle-switch border border-border-muted'}
+                                                    />
+                                                </div>
+                                                {examError && <div className="flex items-center gap-2 px-4 mt-1"><p className="text-xs text-red-500">{examError}</p><button className="text-xs text-blue-500 hover:text-blue-400" onClick={async () => { await window.electronAPI?.clearPanic(); setExamError(''); }}>{t('Clear')}</button></div>}
+                                                {showPreflight && preflightResults.length > 0 && (
+                                                    <div className="px-4 py-2 space-y-1">
+                                                        {preflightResults.map((r, i) => (
+                                                            <div key={i} className="flex items-center gap-2 text-xs">
+                                                                <span className={r.ok ? 'text-green-500' : 'text-yellow-500'}>
+                                                                    {r.ok ? '✓' : '⚠'}
+                                                                </span>
+                                                                <span className="text-text-secondary">{r.name}</span>
+                                                                {r.detail && <span className="text-text-tertiary">— {r.detail}</span>}
+                                                            </div>
+                                                        ))}
+                                                    </div>
+                                                )}
+                                                {examMode && deliveryMode && (
+                                                    <div className="px-4 py-1 text-xs text-text-secondary">
+                                                        Delivery: {deliveryMode === 'phone-and-clipboard' ? 'Phone + Clipboard' :
+                                                            deliveryMode === 'clipboard-only' ? 'Clipboard only' :
+                                                                deliveryMode === 'phone-only' ? 'Phone only' : deliveryMode}
+                                                    </div>
+                                                )}
+
+                                                {/* Stealth Proxy */}
+                                                <div className="flex items-center justify-between px-4 py-3">
+                                                    <div className="flex items-center gap-4 flex-1">
+                                                        <div className="w-10 h-10 bg-bg-settings-tile rounded-lg border border-border-subtle text-text-primary flex items-center justify-center shrink-0">
+                                                            <Globe size={20} />
+                                                        </div>
+                                                        <div className="flex-1">
+                                                            <h3 className="settings-title text-text-primary">{t('Stealth Proxy')}</h3>
+                                                            <p className="text-xs text-text-secondary mt-0.5">{t('HTTP(S) or SOCKS5 proxy for DNS/SNI protection in exam mode')}</p>
+                                                            <input
+                                                                type="text"
+                                                                value={stealthProxy}
+                                                                onChange={(e) => setStealthProxy(e.target.value)}
+                                                                onBlur={() => {
+                                                                    window.electronAPI?.setSetting?.('stealthProxy', stealthProxy.trim());
+                                                                }}
+                                                                onKeyDown={(e: React.KeyboardEvent<HTMLInputElement>) => {
+                                                                    if (e.key === 'Enter') window.electronAPI?.setSetting?.('stealthProxy', stealthProxy.trim());
+                                                                }}
+                                                                placeholder="socks5://proxy.example.com:1080"
+                                                                className="mt-1 w-full text-xs px-2 py-1 rounded border border-border-subtle bg-bg-primary text-text-primary placeholder-text-tertiary"
+                                                            />
+                                                        </div>
+                                                    </div>
                                                 </div>
 
                                                 {/* Open at Login */}
@@ -2723,13 +2888,13 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                                                             <Power size={20} />
                                                         </div>
                                                         <div>
-                                                            <h3 className="settings-title text-text-primary">{t('Open Natively when you log in')}</h3>
-                                                            <p className="text-xs text-text-secondary mt-0.5">{t('Natively will open automatically when you log in to your computer')}</p>
+                                                            <h3 className="settings-title text-text-primary">{t('Open ' + brandOrNeutral('Natively') + ' when you log in')}</h3>
+                                                            <p className="text-xs text-text-secondary mt-0.5">{t(brandOrNeutral('Natively') + ' will open automatically when you log in to your computer')}</p>
                                                         </div>
                                                     </div>
                                                     <SettingsToggle
                                                         checked={openOnLogin}
-                                                        label={t('Open Natively when you log in')}
+                                                        label={t('Open ' + brandOrNeutral('Natively') + ' when you log in')}
                                                         onChange={() => {
                                                             const newState = !openOnLogin;
                                                             setOpenOnLogin(newState);
@@ -2750,13 +2915,13 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                                                                 <Keyboard size={20} />
                                                             </div>
                                                             <div>
-                                                                <h3 className="settings-title text-text-primary">{t('Protect Natively shortcuts')}</h3>
+                                                                <h3 className="settings-title text-text-primary">{t('Protect ' + brandOrNeutral('Natively') + ' shortcuts')}</h3>
                                                                 <p className="text-xs text-text-secondary mt-0.5">{t('Keeps shortcuts from typing into the app below. Turn off if antivirus flags it.')}</p>
                                                             </div>
                                                         </div>
                                                         <SettingsToggle
                                                             checked={shortcutGuard}
-                                                            label={t('Protect Natively shortcuts')}
+                                                            label={t('Protect ' + brandOrNeutral('Natively') + ' shortcuts')}
                                                             onChange={async () => {
                                                                 const previous = shortcutGuard;
                                                                 const newState = !previous;
@@ -2865,7 +3030,7 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                                                         </div>
                                                         <div>
                                                             <h3 className="settings-title text-text-primary">{t('Theme')}</h3>
-                                                            <p className="text-xs text-text-secondary mt-0.5">{t('Customize how Natively looks on your device')}</p>
+                                                            <p className="text-xs text-text-secondary mt-0.5">{t('Customize how ' + brandOrNeutral('Natively') + ' looks on your device')}</p>
                                                         </div>
                                                     </div>
 
@@ -2927,7 +3092,7 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                                                         </div>
                                                         <div>
                                                             <h3 className="settings-title text-text-primary">{t('Language')}</h3>
-                                                            <p className="text-xs text-text-secondary mt-0.5">{t('Interface language for Natively')}</p>
+                                                            <p className="text-xs text-text-secondary mt-0.5">{t('Interface language for ' + brandOrNeutral('Natively'))}</p>
                                                         </div>
                                                     </div>
 
@@ -2994,7 +3159,7 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                                                         <div>
                                                             <h3 className="settings-title text-text-primary">{t('Version')}</h3>
                                                             <p className="text-xs text-text-secondary mt-0.5">
-                                                                {t('You are currently using Natively version')} {packageJson.version}
+                                                                {t('You are currently using ' + brandOrNeutral('Natively') + ' version')} {packageJson.version}
                                                             </p>
                                                         </div>
                                                     </div>
@@ -3233,6 +3398,66 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                                                         />
                                                     </div>
 
+                                                    {/* Per-meeting AI budget */}
+                                                    <div className="flex items-center justify-between px-4 py-3">
+                                                        <div className="flex items-center gap-4">
+                                                            <div className="w-10 h-10 bg-bg-settings-tile rounded-lg border border-border-subtle text-text-primary flex items-center justify-center shrink-0">
+                                                                <Cpu size={20} />
+                                                            </div>
+                                                            <div>
+                                                                <h3 className="settings-title text-text-primary">{t('Meeting AI budget')}</h3>
+                                                                <p className="text-xs text-text-secondary mt-0.5">
+                                                                    {t('Estimated tokens one meeting may spend on AI. 0 means unlimited.')}
+                                                                </p>
+                                                            </div>
+                                                        </div>
+                                                        <input
+                                                            type="number"
+                                                            min={0}
+                                                            max={10000000}
+                                                            step={1000}
+                                                            aria-label={t('Meeting AI budget')}
+                                                            value={sessionTokenCap}
+                                                            onChange={(e) => setSessionTokenCap(Math.max(0, Math.min(10_000_000, Math.floor(Number(e.target.value) || 0))))}
+                                                            onBlur={() => { window.electronAPI?.setSetting?.('sessionTokenCap', sessionTokenCap)?.catch?.(() => { }); }}
+                                                            className="w-28 bg-bg-toggle-switch border border-border-muted rounded-lg px-2 py-1 text-sm text-text-primary text-right"
+                                                        />
+                                                    </div>
+                                                    {sessionTokenCap > 0 && (
+                                                        <p className="text-xs text-text-tertiary px-4 pb-2">
+                                                            {sessionBudget
+                                                                ? `${sessionBudget.spentTokens.toLocaleString()} / ${sessionTokenCap.toLocaleString()} ${t('estimated tokens this meeting')}${sessionBudget.refusedCalls ? ` · ${sessionBudget.refusedCalls} ${t('calls refused')}` : ''}`
+                                                                : '—'}
+                                                        </p>
+                                                    )}
+
+                                                    {/* BYOK only */}
+                                                    <div className="flex items-center justify-between px-4 py-3">
+                                                        <div className="flex items-center gap-4">
+                                                            <div className="w-10 h-10 bg-bg-settings-tile rounded-lg border border-border-subtle text-text-primary flex items-center justify-center shrink-0">
+                                                                <Shield size={20} />
+                                                            </div>
+                                                            <div>
+                                                                <h3 className="settings-title text-text-primary">{t('BYOK only')}</h3>
+                                                                <p className="text-xs text-text-secondary mt-0.5">
+                                                                    {t('Answer every managed-backend call locally. Only your own provider keys leave this computer.')}
+                                                                </p>
+                                                            </div>
+                                                        </div>
+                                                        <SettingsToggle
+                                                            checked={byokOnly}
+                                                            label={t('BYOK only')}
+                                                            onChange={() => {
+                                                                const next = !byokOnly;
+                                                                setByokOnly(next);
+                                                                const pending = window.electronAPI?.setSetting?.('byokOnly', next);
+                                                                if (!pending) { setByokOnly(!next); return; }
+                                                                pending.catch(() => setByokOnly(!next));
+                                                            }}
+                                                            className={byokOnly ? 'bg-accent-primary border border-transparent' : 'bg-bg-toggle-switch border border-border-muted'}
+                                                        />
+                                                    </div>
+
                                                     {/* Debug Logging */}
                                                     <div className="flex items-center justify-between px-4 py-3">
                                                         <div className="flex items-center gap-4">
@@ -3357,7 +3582,7 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                                                 <h3 className="settings-heading text-text-primary">{t('Process Disguise')}</h3>
                                             </div>
                                             <p className="text-xs text-text-secondary">
-                                                {t('Disguise Natively as another application to prevent detection during screen sharing.')}
+                                                {t('Disguise ' + brandOrNeutral('Natively') + ' as another application to prevent detection during screen sharing.')}
                                                 <span className="block mt-1 text-text-tertiary">
                                                     {t('Select a disguise to be automatically applied when Undetectable mode is on.')}
                                                 </span>
@@ -3449,7 +3674,7 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                                     <div className="flex items-start justify-between">
                                         <div>
                                             <h3 className="settings-heading text-text-primary mb-1">{t('Keyboard shortcuts')}</h3>
-                                            <p className="text-xs text-text-secondary">{t('Natively works with these easy to remember commands.')}</p>
+                                            <p className="text-xs text-text-secondary">{t(brandOrNeutral('Natively') + ' works with these easy to remember commands.')}</p>
                                         </div>
                                         <button
                                             onClick={resetShortcuts}
@@ -3470,7 +3695,7 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                                                 <DescriptionSwap id={globalShortcutsEnabled ? 'global' : 'focused'}>
                                                     {globalShortcutsEnabled
                                                         ? t('Shortcuts work even when another app is focused.')
-                                                        : t('Shortcuts work only while Natively is focused. Toggle Visibility stays global so you can always bring Natively back.')}
+                                                        : t('Shortcuts work only while ' + brandOrNeutral('Natively') + ' is focused. Toggle Visibility stays global so you can always bring ' + brandOrNeutral('Natively') + ' back.')}
                                                 </DescriptionSwap>
                                             </p>
                                         </div>
@@ -3709,7 +3934,7 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                                                                Soniox is a monogram because it publishes no licence-compatible mark;
                                                                Natively is our own logo component. Every option used to share one
                                                                generic <Mic>, which made the list unreadable at a glance. */
-                                                            ...(hasNativelyKey ? [{ id: 'natively', label: 'Natively API', badge: 'Saved' as const, desc: t('Managed transcription via Natively backend'), color: 'blue', icon: <BrandMark provider="natively" />, neutralTile: true }] : []),
+                                                            ...(hasNativelyKey ? [{ id: 'natively', label: brandOrNeutral('Natively API', 'Managed API'), badge: 'Saved' as const, desc: t('Managed transcription via ' + brandOrNeutral('Natively') + ' backend'), color: 'blue', icon: <BrandMark provider="natively" />, neutralTile: true }] : []),
                                                             /* Directly under Natively API: both are turnkey — no key to paste,
                                                                nothing to configure — so they belong together at the top, ahead
                                                                of the bring-your-own-key providers. macOS only; the mark is
@@ -4255,7 +4480,7 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                                                                 />
                                                             </div>
                                                             <p className="text-[11px] text-text-secondary mt-2">
-                                                                {t('macOS is fetching this language. You can keep using Natively; the download continues in the background.')}
+                                                                {t('macOS is fetching this language. You can keep using ' + brandOrNeutral('Natively') + '; the download continues in the background.')}
                                                             </p>
                                                         </>
                                                     ) : (
@@ -4576,7 +4801,7 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                                                         </div>
                                                         <div>
                                                             <h3 className="settings-title text-text-primary">{t("Follow the meeting app's mute")}</h3>
-                                                            <p className="text-xs text-text-secondary mt-0.5">{t("While you're muted in Zoom, Teams or Meet, Natively doesn't transcribe your microphone.")}</p>
+                                                            <p className="text-xs text-text-secondary mt-0.5">{t("While you're muted in Zoom, Teams or Meet, " + brandOrNeutral('Natively') + " doesn't transcribe your microphone.")}</p>
                                                         </div>
                                                     </div>
                                                     <SettingsToggle
@@ -4607,7 +4832,7 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                                                         <div>
                                                             <h3 className="settings-title text-text-primary">{t('Dictation')}</h3>
                                                             <p className="text-xs text-text-secondary mt-0.5">
-                                                                {t('Press {keys}, speak, then press it again. Natively tidies what you said and copies it, ready to paste with {paste}. Not during a meeting.')
+                                                                {t('Press {keys}, speak, then press it again. ' + brandOrNeutral('Natively') + ' tidies what you said and copies it, ready to paste with {paste}. Not during a meeting.')
                                                                     .replace('{keys}', (shortcuts.dictation ?? []).join(isMac ? '' : '+') || t('the dictation shortcut'))
                                                                     .replace('{paste}', isMac ? '⌘V' : 'Ctrl+V')}
                                                             </p>

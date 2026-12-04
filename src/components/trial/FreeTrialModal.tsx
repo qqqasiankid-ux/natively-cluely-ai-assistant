@@ -27,14 +27,15 @@ import timerArt from '../../assets/cards/timer.jpg';
 import { CHECKOUT_URLS } from '../../config/urls';
 import { API_PLAN_PRICES, PRO_PACKS, type BillingCycle } from '../../lib/apiPlans.mjs';
 import { BillingCycleSwitch } from '../ui/BillingCycleSwitch';
+import { brandOrNeutral } from '../../lib/brandLabel.ts';
 
 type PlanKey = 'pro' | 'max' | 'ultra' | 'standard';
 
 /*
   Each paid tier is described as a multiple of Standard rather than raw
   allowances. `times` is the fallback until the plan catalog arrives, from
-  natively-api/lib/plans.js (Standard 3M tokens / 360 min; Pro 8M / 960,
-  Max 15M / 1,500, Ultra 28M / 3,000), the same figures MaxUltraUpgradeToaster
+  natively-api/lib/plans.js (Standard 3M tokens / 300 min; Pro 6.5M / 700,
+  Max 10M / 1,000, Ultra 14M / 1,500), the same figures MaxUltraUpgradeToaster
   quotes. Once the catalog is here the multiple is computed from it.
 */
 /*
@@ -43,9 +44,9 @@ type PlanKey = 'pro' | 'max' | 'ultra' | 'standard';
   config/urls.ts, never a product id here.
 */
 const PLANS: { key: PlanKey; name: string; price: number; yearlyPrice: number; times: number | null; url: string; yearlyUrl: string }[] = [
-  { key: 'pro',      name: 'Pro',      price: API_PLAN_PRICES.pro.monthly,      yearlyPrice: API_PLAN_PRICES.pro.yearly,      times: 2.5,  url: CHECKOUT_URLS.apiPro,      yearlyUrl: CHECKOUT_URLS.apiProYearly },
-  { key: 'max',      name: 'Max',      price: API_PLAN_PRICES.max.monthly,      yearlyPrice: API_PLAN_PRICES.max.yearly,      times: 4,    url: CHECKOUT_URLS.apiMax,      yearlyUrl: CHECKOUT_URLS.apiMaxYearly },
-  { key: 'ultra',    name: 'Ultra',    price: API_PLAN_PRICES.ultra.monthly,    yearlyPrice: API_PLAN_PRICES.ultra.yearly,    times: 8,    url: CHECKOUT_URLS.apiUltra,    yearlyUrl: CHECKOUT_URLS.apiUltraYearly },
+  { key: 'pro',      name: 'Pro',      price: API_PLAN_PRICES.pro.monthly,      yearlyPrice: API_PLAN_PRICES.pro.yearly,      times: 2,    url: CHECKOUT_URLS.apiPro,      yearlyUrl: CHECKOUT_URLS.apiProYearly },
+  { key: 'max',      name: 'Max',      price: API_PLAN_PRICES.max.monthly,      yearlyPrice: API_PLAN_PRICES.max.yearly,      times: 3,    url: CHECKOUT_URLS.apiMax,      yearlyUrl: CHECKOUT_URLS.apiMaxYearly },
+  { key: 'ultra',    name: 'Ultra',    price: API_PLAN_PRICES.ultra.monthly,    yearlyPrice: API_PLAN_PRICES.ultra.yearly,    times: 4.5,  url: CHECKOUT_URLS.apiUltra,    yearlyUrl: CHECKOUT_URLS.apiUltraYearly },
   { key: 'standard', name: 'Standard', price: API_PLAN_PRICES.standard.monthly, yearlyPrice: API_PLAN_PRICES.standard.yearly, times: null, url: CHECKOUT_URLS.apiStandard, yearlyUrl: CHECKOUT_URLS.apiStandardYearly },
 ];
 
@@ -58,8 +59,8 @@ const PACK_URLS: Record<string, string> = { pack_light: CHECKOUT_URLS.packLight,
 
 /**
  * The tier against Standard, on whichever of AI tokens and voice minutes grows
- * less, rounded DOWN to the half so it never overstates (Ultra is 9.33× the
- * tokens and 8.33× the minutes: "8×").
+ * less, rounded DOWN to the half so it never overstates (Ultra is 4.67× the
+ * tokens and 5× the minutes: "4.5×").
  */
 function timesStandard(plan: NativelyPlanLimits | undefined, standard: NativelyPlanLimits | undefined): number | null {
   if (!plan || !standard || !standard.ai_tokens || !standard.transcription_minutes) return null;
@@ -166,7 +167,7 @@ export const FreeTrialModal: React.FC<TrialModalProps> = ({ usage, onByok, onSta
   // even on the card that opens the instant a trial ends.
   const [plans, setPlans] = useState<Record<string, NativelyPlanLimits> | null>(null);
   useEffect(() => {
-    window.electronAPI?.getNativelyPlans?.()
+    window.electronAPI?.getPlans?.()
       .then((r) => { if (r?.ok && r.plans) setPlans(r.plans); })
       .catch(() => { /* rows fall back to qualitative copy */ });
   }, []);
@@ -332,7 +333,7 @@ export const FreeTrialModal: React.FC<TrialModalProps> = ({ usage, onByok, onSta
                 fontSize: '12px', fontWeight: 500, letterSpacing: '-0.005em',
                 color: INK.quiet, margin: '0 0 18px',
               }}>
-                {isActiveTrial ? 'Natively free trial' : 'Natively trial ended'}
+                {isActiveTrial ? brandOrNeutral('Natively') + ' free trial' : brandOrNeutral('Natively') + ' trial ended'}
               </motion.div>
 
               <motion.h2 variants={item} id="trial-end-title" style={{

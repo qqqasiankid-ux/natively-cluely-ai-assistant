@@ -3,13 +3,12 @@ import { failureText } from '../lib/proRefusal.mjs';
 import {
     X, RefreshCw, Upload, Briefcase, Trash2, Check, Globe,
     Building2, Search, AlertCircle, AlertTriangle, Gift, Info, Star,
-    User, CheckCircle, ArrowUpRight, ArrowRight, ChevronRight, Paperclip, FileText, FolderGit2,
+    User, CheckCircle, ArrowUpRight, ArrowRight, ChevronRight, Paperclip, FileText,
     GraduationCap, FolderKanban, Layers, Mail, MessageSquare, Target,
 } from 'lucide-react';
 import { ThinkingOrb } from 'thinking-orbs';
 import { useToggleInit } from './settings/useToggleInit';
 import { RoleInsightPanel } from '../premium';
-import { RepoBriefsSection } from './profile/RepoBriefsCard';
 import { useResolvedTheme } from '../hooks/useResolvedTheme';
 import { LiquidGlassButton, useLensTracking } from '../ui-components/LiquidGlassButton';
 import { LiquidGlassBadge } from '../ui-components/LiquidGlassBadge';
@@ -62,9 +61,6 @@ const PI_CSS = `
         --pi-primary: rgba(255,255,255,0.85);
         --pi-secondary: rgba(255,255,255,0.55);
         --pi-tertiary: rgba(255,255,255,0.35);
-        /* Empty-state hint text. Resolved here, so Role Insight's own
-           --pi-secondary/--pi-tertiary overrides do not change it. */
-        --pi-empty-text: var(--pi-secondary);
         /*
           The sidebar nav has its own four ink tokens rather than borrowing the
           panel's --pi-secondary / --pi-primary directly. Those two are spent in
@@ -926,31 +922,47 @@ const PI_CSS = `
     /*
       The panel's primary actions (Open Identity, Analyse Role, Research Now,
       Generate Letter, and Role Insight's out-of-date Re-analyse) are the
-      Upload file pill (.pi-upload-btn) in both themes: the same --pi-btn-*
-      fill, hover and border, the --pi-primary label at 500, and no sheen,
-      rim, cap shadow, glow or pointer lens. They stay LiquidGlassButton
-      (variant="lavender" + .lg-sm .lg-wide) for the box, label and press;
-      this rule flattens it. Only the gradient is dropped (background-image),
-      so the fill stays background-color and the hover tint still applies.
+      onboarding's "Start using Natively" glass: variant="lavender" + .lg-sm
+      .lg-wide, fed the same per-theme colours. The values are a COPY of
+      WELCOME_BUTTON_TOKENS (src/components/onboarding/welcomeButtonTokens.ts),
+      written out here because this stylesheet is read as plain text by the
+      CSS checks and the Role Insight harness, and because Role Insight's
+      buttons live in the premium tree with no theme prop to pick a token set
+      by. Change one, change the other.
 
-      The box is Upload file's: 30px tall, 18px side padding plus a 1px
-      border, drawn as an inset ring so the height holds.
+      Dark is the toggle blue at full strength with a white label; light is a
+      pale tint of the same hue with a deep label (white on it runs ~1.3:1).
+
+      The box is the tinted pill these replaced: 32px tall, 20px side padding
+      plus the 1px border it had. The glow is the onboarding's, brought in for
+      a pill two thirds the height: at 14px/30px it reached past the bottom
+      edge of the notice card the Re-analyse button sits in.
     */
-    .pi-root .lg-button.lg-sm.pi-action-lg {
-        --lg-pill-h: 30px;
-        padding: 0 19px;
-        --lg-lav-bg: var(--pi-btn-bg);
-        --lg-lav-hover: var(--pi-btn-bg-hover);
-        --lg-lav-fg: var(--pi-primary);
-        --lg-label-weight: 500;
-        background-image: none;
-        box-shadow: inset 0 0 0 1px var(--pi-btn-border);
-        -webkit-backdrop-filter: none;
-                backdrop-filter: none;
+    .lg-button.lg-sm.pi-action-lg {
+        --lg-pill-h: 32px;
+        padding: 0 21px;
+        --lg-lav-bg: #7C5CFF;
+        --lg-lav-hover: #8B6EFF;
+        --lg-lav-fg: #FFFFFF;
+        --lg-lav-rim: rgba(255,255,255,0.30);
+        --lg-lav-glow: rgba(124,92,255,0.55);
+        box-shadow:
+            inset 0 -1px 0 var(--lg-lav-under, rgba(90,43,176,0.14)),
+            0 1px 2px var(--lg-lav-drop, rgba(78,46,150,0.10)),
+            0 9px 20px -9px var(--lg-lav-glow);
     }
-    .pi-root .lg-button.lg-sm.pi-action-lg::before,
-    .pi-root .lg-button.lg-sm.pi-action-lg::after,
-    .pi-root .lg-button.lg-sm.pi-action-lg .lg-lens { display: none; }
+    .pi-root[data-theme='light'] .lg-button.lg-sm.pi-action-lg {
+        --lg-lav-bg: rgba(124,92,255,0.28);
+        --lg-lav-hover: rgba(124,92,255,0.40);
+        --lg-lav-fg: #3F2593;
+        --lg-lav-rim: rgba(255,255,255,0.78);
+        --lg-rim-2: rgba(124,92,255,0.32);
+        --lg-rim-3: rgba(124,92,255,0.14);
+        --lg-lens-rim-soft: rgba(124,92,255,0.28);
+        --lg-lav-glow: rgba(124,92,255,0.42);
+        --lg-lav-under: rgba(63,37,147,0.14);
+        --lg-lav-drop: rgba(63,37,147,0.10);
+    }
 
     /*
       prefers-contrast: more — the whole premise of this material is a rim so
@@ -967,18 +979,6 @@ const PI_CSS = `
         .pi-cta::after { opacity: 0; }
         .pi-cta-lens { display: none; }
     }
-
-    /* Empty states are the Upload file card (.pi-file-empty): solid hairline
-       card, one hint line, the flat action pill under it. No icon, no title.
-       Same box as the Identity upload slot: 22/24 padding, 12px text
-       wrapping near 400px, 12px to the button.
-       Role Insight's .ri-empty copies these values. */
-    .pi-file-empty.pi-empty-card { gap: 12px; margin-bottom: 0; }
-    .pi-empty-text {
-        font-size: 12px; color: var(--pi-empty-text); margin: 0;
-        line-height: 1.6; max-width: 400px; text-wrap: pretty;
-    }
-    .pi-empty-text strong { color: var(--pi-primary); font-weight: 500; }
 
     /* ── Util buttons ── */
     .pi-close-btn {
@@ -1574,8 +1574,6 @@ const NAV_ITEMS = [
     // What the résumé cannot say (a weakness, why they left, a salary range):
     // it completes the profile, so it sits right under it.
     { id: 'answers',     label: 'Cue Cards',          Icon: MessageSquare },
-    // The résumé's GitHub projects, read ahead of the interview (#781).
-    { id: 'repos',       label: 'Project Intel',      Icon: FolderGit2 },
     // Role Insight reads the résumé and JD that Profile owns, so it sits
     // directly after it — ahead of the outbound artifacts (Company Intel,
     // Cover Letter) that come later in the user's actual sequence.
@@ -1610,9 +1608,7 @@ const PI_GATE_FEATURES: Array<{
     { key: 'profile', label: 'Profile', desc: 'Every skill and role mapped.', hex: '#34d399', Icon: FileText, col: '3 / 5', row: '1 / 2', type: 'wide' },
     { key: 'company', label: 'Company Intel', hex: '#fbbf24', Icon: Building2, col: '3 / 4', row: '2 / 3', type: 'small' },
     { key: 'cover', label: 'Cover Letter', hex: '#fb7185', Icon: Mail, col: '4 / 5', row: '2 / 3', type: 'small' },
-    // Project Intel replaced Talking Points (Evin, 2026-12-03): the Pro tab that
-    // reads your GitHub repos. Same icon as its sidebar tab; one-line desc.
-    { key: 'repos', label: 'Project Intel', desc: 'Reads your GitHub repos.', hex: '#f472b6', Icon: FolderGit2, col: '1 / 3', row: '3 / 4', type: 'wide' },
+    { key: 'talking', label: 'Talking Points', desc: 'Every fit gap answered.', hex: '#f472b6', Icon: MessageSquare, col: '1 / 3', row: '3 / 4', type: 'wide' },
     { key: 'search', label: 'Web Search', desc: 'Live research, on demand.', hex: '#38bdf8', Icon: Globe, col: '3 / 5', row: '3 / 4', type: 'wide' },
 ];
 
@@ -1625,7 +1621,7 @@ const PI_GATE_FEATURES: Array<{
 // Derivation (re-derive with the harness before changing — do not eyeball):
 //   row(core) = ink + 2*padding; row(track) = core + 14
 //   (the "+14" is .pig-bento-shell's 6px padding + 1px border, both sides)
-// Row 1 & row 3 both hold a wide card (Profile / Project Intel & Web Search)
+// Row 1 & row 3 both hold a wide card (Profile / Talking Points & Web Search)
 // and are kept EQUAL so the top and bottom wide rows read as symmetric, not
 // like a layout bug. Measured wide-card ink (icon + title + 1-line desc) is
 // ~32.5px; with the card's own 13px vertical padding, core ≈ 58.5 → row ≈ 73.
@@ -2037,13 +2033,10 @@ function ProfileIntelligenceProGate({ onOpenNativelyAPI, onClose }: {
             </div>
 
             {/* ── Footer ──────────────────────────────────────────────────────── */}
-            {/* No background of its own (2026-12-03): the gate behind it is the same
-                --pig-bg, and the footer's fade-in puts it on a layer above the grid,
-                so a fill here cut a hovered card's shadow off in a hard line. */}
             <div className="pig-foot" style={{
                 padding: '24px 32px',
                 display: 'grid', gridTemplateColumns: '1fr auto 1fr', alignItems: 'center',
-                flexShrink: 0,
+                flexShrink: 0, background: 'var(--pig-bg)',
             }}>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6, alignItems: 'flex-start' }}>
                     {onOpenNativelyAPI && (
@@ -2971,17 +2964,16 @@ export function ProfileIntelligenceSettings({
                     "Your profile" title still reads (Cover Letter parity) and
                     the user gets a clear next step. */}
                 {!hasProfile && (
-                    <div className="pi-file-empty pi-empty-card">
-                        <p className="pi-empty-text">
-                            Add your resume in <strong>Identity</strong> and I'll summarize it here.
-                        </p>
-                        <LiquidGlassButton
-                            variant="lavender"
-                            className="lg-sm lg-wide pi-action-lg"
-                            onClick={() => goToSection('identity')}
-                        >
-                            Open Identity
-                        </LiquidGlassButton>
+                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center', padding: '32px 24px', border: '1px dashed var(--pi-border)', borderRadius: 12, gap: 12 }}>
+                        <div style={{ width: 40, height: 40, borderRadius: 20, background: 'var(--pi-accent-subtle)', border: '1px solid var(--pi-accent-border)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                            <FileText size={18} style={{ color: 'var(--pi-accent-icon)' }} />
+                        </div>
+                        <div>
+                            <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--pi-primary)', marginBottom: 4 }}>No resume yet</div>
+                            <div style={{ fontSize: 12, color: 'var(--pi-secondary)', lineHeight: 1.6, maxWidth: 260 }}>
+                                Add your resume in <strong style={{ color: 'var(--pi-primary)' }}>Identity</strong> and I'll summarize it here.
+                            </div>
+                        </div>
                     </div>
                 )}
 
@@ -3266,34 +3258,32 @@ export function ProfileIntelligenceSettings({
                 {/* No JD — surface this as its own card so the header still reads
                     (Cover Letter parity), but the user gets a clear next step. */}
                 {!hasJD && (
-                    <div className="pi-file-empty pi-empty-card">
-                        <p className="pi-empty-text">
-                            Upload a job description in <strong>Identity</strong> so I can research the target company.
-                        </p>
-                        <LiquidGlassButton
-                            variant="lavender"
-                            className="lg-sm lg-wide pi-action-lg"
-                            onClick={() => goToSection('identity')}
-                        >
-                            Open Identity
-                        </LiquidGlassButton>
+                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center', padding: '32px 24px', border: '1px dashed var(--pi-border)', borderRadius: 12, gap: 12 }}>
+                        <div style={{ width: 40, height: 40, borderRadius: 20, background: 'var(--pi-accent-subtle)', border: '1px solid var(--pi-badge-border)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                            <Building2 size={18} style={{ color: 'var(--pi-accent-icon)' }} />
+                        </div>
+                        <div>
+                            <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--pi-primary)', marginBottom: 4 }}>No job description yet</div>
+                            <div style={{ fontSize: 12, color: 'var(--pi-secondary)', lineHeight: 1.6, maxWidth: 260 }}>
+                                Upload a job description in <strong style={{ color: 'var(--pi-primary)' }}>Identity</strong> so I can research the target company.
+                            </div>
+                        </div>
                     </div>
                 )}
 
                 {/* JD present but no company name extracted — same pattern: header
                     stays, the missing-name card explains the gap. */}
                 {hasJD && !companyName && (
-                    <div className="pi-file-empty pi-empty-card">
-                        <p className="pi-empty-text">
-                            Your JD didn't name a company clearly. Re-upload a JD with the company in the first few lines, or ask for company research directly.
-                        </p>
-                        <LiquidGlassButton
-                            variant="lavender"
-                            className="lg-sm lg-wide pi-action-lg"
-                            onClick={() => goToSection('identity')}
-                        >
-                            Open Identity
-                        </LiquidGlassButton>
+                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center', padding: '32px 24px', border: '1px dashed var(--pi-border)', borderRadius: 12, gap: 12 }}>
+                        <div style={{ width: 40, height: 40, borderRadius: 20, background: 'var(--pi-accent-subtle)', border: '1px solid var(--pi-badge-border)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                            <Building2 size={18} style={{ color: 'var(--pi-accent-icon)' }} />
+                        </div>
+                        <div>
+                            <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--pi-primary)', marginBottom: 4 }}>Company name not detected</div>
+                            <div style={{ fontSize: 12, color: 'var(--pi-secondary)', lineHeight: 1.6, maxWidth: 260 }}>
+                                Your JD didn't name a company clearly. Re-upload a JD with the company in the first few lines, or ask for company research directly.
+                            </div>
+                        </div>
                     </div>
                 )}
 
@@ -3304,10 +3294,16 @@ export function ProfileIntelligenceSettings({
                     </div>
                 )}
                 {!companyDossier && !companyResearching && !aotResearching && companyName && (
-                    <div className="pi-file-empty pi-empty-card">
-                        <p className="pi-empty-text">
-                            Research hiring strategy, interview focus, salary signals and culture for <strong>{companyName}</strong>.
-                        </p>
+                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center', padding: '32px 24px', border: '1px dashed var(--pi-border)', borderRadius: 12, gap: 12 }}>
+                        <div style={{ width: 40, height: 40, borderRadius: 20, background: 'var(--pi-accent-subtle)', border: '1px solid var(--pi-badge-border)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                            <Building2 size={18} style={{ color: 'var(--pi-accent-icon)' }} />
+                        </div>
+                        <div>
+                            <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--pi-primary)', marginBottom: 4 }}>Ready to research</div>
+                            <div style={{ fontSize: 12, color: 'var(--pi-secondary)', lineHeight: 1.6, maxWidth: 260 }}>
+                                Hiring strategy, interview focus, salary signals and culture for <strong style={{ color: 'var(--pi-primary)' }}>{companyName}</strong>.
+                            </div>
+                        </div>
                         <LiquidGlassButton
                             variant="lavender"
                             className="lg-sm lg-wide pi-action-lg"
@@ -3754,42 +3750,46 @@ export function ProfileIntelligenceSettings({
 
                 {/* Empty: no resume yet — always wins over any cached letter */}
                 {!hasResume && (
-                    <div className="pi-file-empty pi-empty-card">
-                        <p className="pi-empty-text">
-                            Upload your resume in <strong>Identity</strong> first,<br />cover letters are tailored from it.
-                        </p>
-                        <LiquidGlassButton
-                            variant="lavender"
-                            className="lg-sm lg-wide pi-action-lg"
-                            onClick={() => goToSection('identity')}
-                        >
-                            Open Identity
-                        </LiquidGlassButton>
+                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center', padding: '32px 24px', border: '1px dashed var(--pi-border)', borderRadius: 12, gap: 12 }}>
+                        <div style={{ width: 40, height: 40, borderRadius: 20, background: 'var(--pi-accent-subtle)', border: '1px solid var(--pi-badge-border)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                            <Mail size={18} style={{ color: 'var(--pi-accent-icon)' }} />
+                        </div>
+                        <div>
+                            <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--pi-primary)', marginBottom: 4 }}>No resume yet</div>
+                            <div style={{ fontSize: 12, color: 'var(--pi-secondary)', lineHeight: 1.6, maxWidth: 260 }}>
+                                Upload your resume in <strong style={{ color: 'var(--pi-primary)' }}>Identity</strong> first — cover letters are tailored from it.
+                            </div>
+                        </div>
                     </div>
                 )}
 
                 {/* Empty: resume present, no active JD yet */}
                 {hasResume && !hasJD && (
-                    <div className="pi-file-empty pi-empty-card">
-                        <p className="pi-empty-text">
-                            Upload a job description in <strong>Identity</strong> so the letter can be tailored to the role.
-                        </p>
-                        <LiquidGlassButton
-                            variant="lavender"
-                            className="lg-sm lg-wide pi-action-lg"
-                            onClick={() => goToSection('identity')}
-                        >
-                            Open Identity
-                        </LiquidGlassButton>
+                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center', padding: '32px 24px', border: '1px dashed var(--pi-border)', borderRadius: 12, gap: 12 }}>
+                        <div style={{ width: 40, height: 40, borderRadius: 20, background: 'var(--pi-accent-subtle)', border: '1px solid var(--pi-badge-border)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                            <Mail size={18} style={{ color: 'var(--pi-accent-icon)' }} />
+                        </div>
+                        <div>
+                            <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--pi-primary)', marginBottom: 4 }}>No job description yet</div>
+                            <div style={{ fontSize: 12, color: 'var(--pi-secondary)', lineHeight: 1.6, maxWidth: 260 }}>
+                                Upload a job description in <strong style={{ color: 'var(--pi-primary)' }}>Identity</strong> so the letter can be tailored to the role.
+                            </div>
+                        </div>
                     </div>
                 )}
 
                 {/* Empty: resume + JD present, no letter generated yet */}
                 {showGenerateCTA && (
-                    <div className="pi-file-empty pi-empty-card">
-                        <p className="pi-empty-text">
-                            Generate a personalised cover letter from your resume and this job description.
-                        </p>
+                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center', padding: '32px 24px', border: '1px dashed var(--pi-border)', borderRadius: 12, gap: 12 }}>
+                        <div style={{ width: 40, height: 40, borderRadius: 20, background: 'var(--pi-accent-subtle)', border: '1px solid var(--pi-badge-border)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                            <Mail size={18} style={{ color: 'var(--pi-accent-icon)' }} />
+                        </div>
+                        <div>
+                            <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--pi-primary)', marginBottom: 4 }}>Ready to write</div>
+                            <div style={{ fontSize: 12, color: 'var(--pi-secondary)', lineHeight: 1.6, maxWidth: 260 }}>
+                                Generate a personalised cover letter from your resume and this job description.
+                            </div>
+                        </div>
                         <LiquidGlassButton
                             variant="lavender"
                             className="lg-sm lg-wide pi-action-lg"
@@ -3865,29 +3865,18 @@ export function ProfileIntelligenceSettings({
     // whether the user has access and how to jump to the sections that supply
     // its sources. That keeps this already-large component from growing another
     // dozen useState hooks.
-    // The section header is the same title + one line as Company Intel and Cue
-    // Cards; the panel's own result title (the job) sits under it.
     const renderRoleInsight = () => (
-        <>
-            <div style={{ marginBottom: 20 }}>
-                <h3 className="pi-section-label" style={{ margin: 0 }}>Role Insight</h3>
-                <p style={{ fontSize: 12, color: 'var(--pi-secondary)', margin: '4px 0 0', lineHeight: 1.5 }}>
-                    How well your résumé matches the role, where the gaps are and what to be ready for.
-                </p>
-            </div>
-            <RoleInsightPanel
-                hasAccess={hasProfileAccess}
-                onNeedUpgrade={() => openPlans()}
-                onGoToProfile={() => goToSection('identity')}
-            />
-        </>
+        <RoleInsightPanel
+            hasAccess={hasProfileAccess}
+            onNeedUpgrade={() => openPlans()}
+            onGoToProfile={() => goToSection('identity')}
+        />
     );
 
     const SECTION_RENDERERS: Record<string, () => React.ReactNode> = {
         identity: renderIdentity,
         insights: renderInsights,
         answers: () => <OwnAnswersSection hasResume={profileStatus.hasProfile} hasAccess={hasProfileAccess} />,
-        repos: () => <RepoBriefsSection hasResume={profileStatus.hasProfile} onGoToIdentity={() => goToSection('identity')} />,
         roleinsight: renderRoleInsight,
         tavily: renderTavily,
         company: renderCompany,

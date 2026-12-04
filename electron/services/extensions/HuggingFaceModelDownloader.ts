@@ -34,12 +34,15 @@ import { pipeline } from 'stream/promises';
 import { Readable } from 'stream';
 import type { ExtensionModel } from './ExtensionManifest';
 import type { ModelDownloader } from './ModelStore';
+import { idleWatchdog } from '../../audio/whisper/parakeet/downloadFiles';
 
 const HF_API = 'https://huggingface.co/api/models';
 const HF_HOST = 'huggingface.co';
 const METADATA_TIMEOUT_MS = 20_000;
-/** Time allowed for the response HEADERS. The body itself is not on a clock. */
+/** Time allowed for the response HEADERS. The body is not on this clock; it has the idle window below. */
 const CONNECT_TIMEOUT_MS = 30_000;
+/** A body that delivers nothing for this long is dead. Not a cap on the file: a slow link that keeps delivering is fine. */
+const BODY_IDLE_TIMEOUT_MS = 60_000;
 const MAX_RESUME_ATTEMPTS = 3;
 /** Waits between tries at moving a finished download into place while the old file is held open. */
 const COMMIT_RETRY_DELAYS_MS = [150, 400, 1000];
@@ -51,6 +54,14 @@ class CommitFailedError extends Error {
     super(message);
     this.name = 'CommitFailedError';
     this.code = (cause as { code?: string } | null)?.code;
+  }
+}
+
+/** The response body went silent for the idle window. The `.part` is kept; download() resumes from it. */
+class DownloadStalledError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'DownloadStalledError';
   }
 }
 
@@ -94,6 +105,15 @@ export function buildResolveUrl(repo: string, revision: string, repoPath: string
   return `https://${HF_HOST}/${repo}/resolve/${encodeURIComponent(revision)}/${encodedPath}`;
 }
 
+function undetectableMode(): boolean {
+  try {
+    const { SettingsManager } = require('../SettingsManager') as typeof import('../SettingsManager');
+    return SettingsManager.getInstance().get('isUndetectable') === true;
+  } catch {
+    return false;
+  }
+}
+
 export class HuggingFaceModelDownloader implements ModelDownloader {
   private readonly options: HuggingFaceDownloaderOptions;
 
@@ -102,7 +122,7 @@ export class HuggingFaceModelDownloader implements ModelDownloader {
   }
 
   private headers(): Record<string, string> {
-    const h: Record<string, string> = { 'User-Agent': 'Natively' };
+    const h: Record<string, string> = { 'User-Agent': undetectableMode() ? 'Mozilla/5.0' : 'Natively' };
     const token = this.options.getToken?.();
     if (token) h.Authorization = `Bearer ${token}`;
     return h;
@@ -302,7 +322,8 @@ export class HuggingFaceModelDownloader implements ModelDownloader {
 
   /**
    * One attempt. Appends to `partPath` when the server honours the range, and
-   * truncates when it does not.
+   * truncates when it does not. A body that goes silent is aborted and reported
+   * as a DownloadStalledError (not a user cancel), so download() resumes it.
    */
   private async fetchInto(
     url: string,
@@ -311,6 +332,26 @@ export class HuggingFaceModelDownloader implements ModelDownloader {
     signal: AbortSignal,
     onBytes: (receivedTotal: number) => void,
     onTotal: (total: number) => void,
+  ): Promise<void> {
+    const idle = idleWatchdog(BODY_IDLE_TIMEOUT_MS);
+    try {
+      await this.fetchIntoWatched(url, partPath, resumeFrom, signal, onBytes, onTotal, idle);
+    } catch (e) {
+      if (idle.signal.aborted && !signal.aborted) throw new DownloadStalledError(errText(idle.signal.reason));
+      throw e;
+    } finally {
+      idle.stop();
+    }
+  }
+
+  private async fetchIntoWatched(
+    url: string,
+    partPath: string,
+    resumeFrom: number,
+    signal: AbortSignal,
+    onBytes: (receivedTotal: number) => void,
+    onTotal: (total: number) => void,
+    idle: ReturnType<typeof idleWatchdog>,
   ): Promise<void> {
     const doFetch = this.options.fetchImpl ?? fetch;
     const headers = this.headers();
@@ -333,12 +374,13 @@ export class HuggingFaceModelDownloader implements ModelDownloader {
 
     let res: Response;
     try {
-      res = await doFetch(url, { headers, signal: AbortSignal.any([signal, connectController.signal]) });
+      res = await doFetch(url, { headers, signal: AbortSignal.any([signal, connectController.signal, idle.signal]) });
     } finally {
       // Headers are in (or the request failed). Either way the body is no longer
-      // on this clock; only the caller's own signal can stop it now.
+      // on this clock; only the caller's own signal and the idle window can stop it now.
       clearTimeout(connectTimer);
     }
+    idle.touch(); // the body's window starts when the headers land
 
     if (res.status === 416) {
       // "Range not satisfiable": the .part is at least as long as the file. It is
@@ -372,6 +414,7 @@ export class HuggingFaceModelDownloader implements ModelDownloader {
     const counter = new TransformStream<Uint8Array, Uint8Array>({
       transform(chunk, controller) {
         received += chunk.byteLength;
+        idle.touch();
         onBytes(received);
         controller.enqueue(chunk);
       },

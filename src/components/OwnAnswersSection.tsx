@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { AlertCircle, Check, RefreshCw } from 'lucide-react';
 import { failureText } from '../lib/proRefusal.mjs';
+import { brandOrNeutral } from '../lib/brandLabel.ts';
 
 // "Cue Cards" in Profile Intelligence: the questions only the user can
 // answer (biggest weakness, why they left, a salary range). Natively drafts the
@@ -196,7 +197,7 @@ export function OwnAnswersSection({ hasResume, hasAccess }: { hasResume: boolean
         if (saved) { setJustSaved(key); window.setTimeout(() => setJustSaved((k) => (k === key ? null : k)), 1200); }
     };
 
-    const useDrafts = async (keys: string[]) => {
+    const useDrafts = async (keys?: string[]) => {
         setError('');
         const res = await api()?.profileUseOwnAnswerDrafts?.(keys);
         if (!res?.success) { setError(failureText(res, 'The drafts could not be saved.')); return; }
@@ -219,10 +220,15 @@ export function OwnAnswersSection({ hasResume, hasAccess }: { hasResume: boolean
                 <div>
                     <h3 className="pi-section-label" style={{ margin: 0 }}>Cue Cards</h3>
                     <p style={{ fontSize: 12, color: 'var(--pi-secondary)', margin: '4px 0 0', lineHeight: 1.5, maxWidth: 420 }}>
-                        Questions only you can answer. When one comes up in a meeting, Natively answers with what you saved here.
+                        Questions only you can answer. When one comes up in a meeting, {brandOrNeutral('Natively')} answers with what you saved here.
                     </p>
                 </div>
                 <div style={{ display: 'flex', gap: 8, flexShrink: 0 }}>
+                    {draftKeys.length > 1 && (
+                        <button className="pi-pill-btn pi-pill-btn--primary pi-press" disabled={!hasAccess} onClick={() => void useDrafts()}>
+                            <Check size={12} /> Use all drafts
+                        </button>
+                    )}
                     {hasResume && (
                         <button className="pi-pill-btn pi-press" disabled={!hasAccess || drafting} onClick={() => void draftAgain()}>
                             <RefreshCw size={12} className={drafting ? 'pi-spinner' : ''} />
@@ -241,8 +247,8 @@ export function OwnAnswersSection({ hasResume, hasAccess }: { hasResume: boolean
             <AboutYouCard hasAccess={hasAccess} />
 
             {loaded && draftKeys.length > 0 && (
-                <p style={{ fontSize: 11, color: 'var(--pi-secondary)', margin: '16px 0 10px', lineHeight: 1.5, textWrap: 'pretty' }}>
-                    Natively drafted {draftKeys.length === 1 ? 'one answer' : `${draftKeys.length} answers`} from your résumé. A draft is not used in a meeting until you press Use or edit it.
+                <p style={{ fontSize: 11, color: 'var(--pi-secondary)', margin: '0 0 14px', lineHeight: 1.5 }}>
+                    {brandOrNeutral('Natively')} drafted {draftKeys.length === 1 ? 'one answer' : `${draftKeys.length} answers`} from your résumé. A draft is not used in a meeting until you press Use or edit it.
                 </p>
             )}
 
@@ -278,7 +284,7 @@ export function OwnAnswersSection({ hasResume, hasAccess }: { hasResume: boolean
                                     maxLength={q.maxChars}
                                     value={value}
                                     disabled={!hasAccess}
-                                    placeholder={q.drafted ? q.hint : `${q.hint} Only you know this, so Natively never drafts it.`}
+                                    placeholder={q.drafted ? q.hint : `${q.hint} Only you know this, so ${brandOrNeutral('Natively')} never drafts it.`}
                                     onChange={(e) => setText((prev) => ({ ...prev, [q.key]: e.target.value }))}
                                     onBlur={(e) => { if (dirty) void save(q.key, e.currentTarget.value); }}
                                 />

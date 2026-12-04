@@ -1,4 +1,4 @@
-// What a renderer's window.open / target="_blank" may do.
+// What a renderer's window.open / target="_blank" / same-window navigation may do.
 //
 // Nothing in the app wants a second Electron window from a link: every
 // window.open() caller is a fallback for electronAPI.openExternal. Without a
@@ -6,7 +6,13 @@
 // Windows and no content protection, so it showed up even in undetectable mode
 // and in screen shares. Every such request is now denied, and https links go
 // to the default browser — the same rule as the 'open-external' IPC for web
-// URLs. Pure module; wired through app.on('web-contents-created') in main.ts.
+// URLs.
+//
+// A plain <a href> (no target) never reaches setWindowOpenHandler. It navigates
+// the BrowserWindow, and preload would then hand that origin electronAPI.
+// Same-window navigations stay on the page's http(s) origin, or inside the
+// same file: directory. Pure module; wired through app.on('web-contents-created')
+// in main.ts and preload.ts.
 
 export function shouldOpenExternally(url: string): boolean {
   try {
@@ -16,46 +22,38 @@ export function shouldOpenExternally(url: string): boolean {
   }
 }
 
-// What a renderer-started navigation ('will-navigate' / 'will-redirect') may
-// do to its own window (audit 2026-12-02).
-//
-// Every window loads the app's one document (dist/index.html, or the Vite dev
-// server in development) and nothing in the app moves a window to another
-// page. A link without target="_blank" in an AI answer used to load that
-// website INSIDE the window, with the preload still attached, so a link the
-// model was tricked into writing gave an outside page window.electronAPI.
-// Only a move within the same document is allowed: the same file (query and
-// hash ignored, so a reload or a ?window= change still works) or, for the dev
-// server, the same origin. Everything else is refused; main.ts sends https
-// links to the default browser instead.
-//
-// The current URL is read from the window itself (webContents.getURL()), not
-// rebuilt from startUrl: on Windows the two can differ in slashes, drive-letter
-// case and %20, so file paths are compared decoded and case-insensitively.
-export function isSameDocumentNavigation(currentUrl: string, targetUrl: string): boolean {
-  let current: URL;
-  let target: URL;
+// Dev is http://127.0.0.1:* (also http://localhost:*). Production pages are
+// file://. data: is the popover catcher, loaded with loadURL — not a click.
+export function isAppPreloadOrigin(url: string): boolean {
   try {
-    current = new URL(currentUrl);
-    target = new URL(targetUrl);
+    const u = new URL(url);
+    if (u.protocol === 'file:' || u.protocol === 'data:') return true;
+    return u.protocol === 'http:' && (u.hostname === 'localhost' || u.hostname === '127.0.0.1');
   } catch {
     return false;
   }
-  if (current.protocol !== target.protocol) return false;
-  if (current.protocol === 'file:') {
-    const decode = (u: URL): string | null => {
-      try {
-        return decodeURIComponent(u.pathname).replace(/\\/g, '/').toLowerCase();
-      } catch {
-        return null;
-      }
-    };
-    const a = decode(current);
-    const b = decode(target);
-    return a !== null && a === b && current.host.toLowerCase() === target.host.toLowerCase();
+}
+
+// file:, data: and javascript: all report origin "null", so a string compare
+// would let a markdown link leave the app. http(s) must share the origin.
+// file: must stay in the loaded file's directory (opaque origins compare equal).
+// shortcut: file path compare is case-sensitive; upgrade if a Windows link differs only by case.
+export function allowsInAppNavigation(currentUrl: string, targetUrl: string): boolean {
+  try {
+    const current = new URL(currentUrl);
+    const target = new URL(targetUrl);
+    if (current.protocol === 'file:' || target.protocol === 'file:') {
+      if (current.protocol !== 'file:' || target.protocol !== 'file:') return false;
+      const dir = current.pathname.endsWith('/')
+        ? current.pathname
+        : current.pathname.replace(/[^/]*$/, '');
+      // A file at the volume root would make dir "/" and allow every file.
+      if (dir.length <= 1) return target.pathname === current.pathname;
+      return target.pathname.startsWith(dir);
+    }
+    if (target.protocol !== 'http:' && target.protocol !== 'https:') return false;
+    return target.origin === current.origin;
+  } catch {
+    return false;
   }
-  if (current.protocol === 'http:' || current.protocol === 'https:') {
-    return current.origin === target.origin;
-  }
-  return false;
 }

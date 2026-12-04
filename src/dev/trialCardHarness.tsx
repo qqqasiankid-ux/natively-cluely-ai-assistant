@@ -98,8 +98,8 @@ const OVERRIDES: Record<string, () => Promise<any>> = {
       },
     }
     : { ok: false }),
-  getNativelyUsage: async () => KEY_USAGE,
-  getNativelyPlans: async () => null,
+  getUsage: async () => KEY_USAGE,
+  getPlans: async () => null,
   getLicenseDetails: async () => ({ isPremium: false }),
 };
 

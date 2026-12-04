@@ -129,6 +129,46 @@ test('redactForLog is registered as a real module loaded by main.ts', () => {
   assert.match(src, /require\('\.\/utils\/redactForLog'\)\.redactForLog/);
 });
 
+test('free-text patterns keep the label and drop the secret (CRITICAL-4)', async () => {
+  const { redactForLog } = await import(pathToFileURL(path.join(repoRoot, 'electron/utils/redactForLog.ts')).href);
+  const src = read('electron/utils/redactForLog.ts');
+  assert.doesNotMatch(src, /replacement:.*\$&/, 'replacement must not paste the whole match');
+  assert.doesNotMatch(src, /'\$&\[REDACTED\]'\.replace\(/);
+
+  const secret = 'supersecretvalue12';
+  const cases = [
+    [`x-app-key=${secret}`, 'x-app-key=[REDACTED]'],
+    [`x-trial-token: ${secret}`, 'x-trial-token: [REDACTED]'],
+    [`x-api-key: ${secret}`, 'x-api-key: [REDACTED]'],
+    ['natively_trial_eyJpZCI6IngifQ.c2lnbmF0dXJl', 'natively_trial_[REDACTED]'],
+    [`nat_${'A'.repeat(43)}`, 'nat_[REDACTED]'],
+    ['tvly-test-0123456789', 'tvly-[REDACTED]'],
+    ['nvapi-AbCdEfGhIjKlMnOpQrStUvWxYz0123', 'nvapi-[REDACTED]'],
+    ['jina_0123456789abcdefABCDEF', 'jina_[REDACTED]'],
+    ['pa-abcdef123456', 'pa-[REDACTED]'],
+    [`whsec_${'A'.repeat(32)}`, 'whsec_[REDACTED]'],
+    [`whsec_${'ab+/'.repeat(8)}`, 'whsec_[REDACTED]'],
+  ];
+  for (const [input, expected] of cases) {
+    const out = redactForLog([input]);
+    assert.equal(out, expected, input);
+    assert.ok(!out.includes(secret) && !out.includes('$&'), out);
+  }
+  // Same global regex must scrub a second line (lastIndex).
+  assert.equal(redactForLog(['tvly-test-0123456789']), 'tvly-[REDACTED]');
+
+  for (const keep of [
+    'nat_stream_5f0c2f6e-8a1d-4c57-9f0e-2b7d3a6e41c9',
+    'nat_json_0d7b1f3a-6c2e-4b8a-a1f5-9e4c7d2b8f60',
+    'natively_trial_campaign',
+    'natively_trial_promo_ts',
+    'pa-IN',
+    'pa-Guru-IN',
+  ]) {
+    assert.ok(redactForLog([keep]).includes(keep), keep);
+  }
+});
+
 test('redactForLog source defines the two-axis key regexes and value patterns', () => {
   const src = read('electron/utils/redactForLog.ts');
 

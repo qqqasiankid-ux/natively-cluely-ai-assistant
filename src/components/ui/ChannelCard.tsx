@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import type { SttErrorCategory } from '../../lib/sttErrorMapper';
 import { copyText } from '../../lib/copyText';
+import { brandOrNeutral } from '../../lib/brandLabel.ts';
 
 interface ChannelCardProps {
     /** Channel name displayed in header */
@@ -32,7 +33,7 @@ const providerLabel = (provider?: string): string => {
         ibmwatson: 'IBM Watson',
         soniox: 'Soniox',
         qwen: 'Qwen ASR',
-        natively: 'Natively Pro',
+        natively: brandOrNeutral('Natively Pro', 'Pro'),
     };
     return labels[provider.toLowerCase()] || provider;
 };

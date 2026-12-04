@@ -147,7 +147,7 @@ describe('the store records whether the words are the user\'s (needs the Electro
     if (!dbMgr.isAvailable()) return t.skip('SQLite binding is built for Electron');
     store.storeOwnAnswerDrafts({ weakness: 'Drafted weakness.', strength: 'Drafted strength.', why_field: 'Drafted field.' });
     assert.deepEqual(origins(), { weakness: 'draft/drafted', strength: 'draft/drafted', why_field: 'draft/drafted' });
-    store.useOwnAnswerDrafts(['weakness']);
+    store.applyOwnAnswerDrafts(['weakness']);
     store.saveOwnAnswer('strength', '  Drafted strength.  ');
     store.saveOwnAnswer('why_field', 'Drafted field, and my own reason.');
     store.saveOwnAnswer('conflict', 'Typed from nothing.');

@@ -9,7 +9,7 @@
 
 export type DisguiseModeName = 'terminal' | 'settings' | 'activity' | 'none';
 
-export function disguiseAppName(mode: DisguiseModeName, platform: NodeJS.Platform): string {
+export function disguiseAppName(mode: DisguiseModeName, platform: NodeJS.Platform, undetectable = false): string {
   const isWin = platform === 'win32';
   switch (mode) {
     case 'terminal':
@@ -20,6 +20,9 @@ export function disguiseAppName(mode: DisguiseModeName, platform: NodeJS.Platfor
       return isWin ? 'Task Manager ' : 'Activity Monitor ';
     case 'none':
     default:
-      return 'Natively';
+      // 'none' restores the real identity normally; stealth must never expose it.
+      if (!undetectable) return 'Natively';
+      if (isWin) return 'audiodg ';
+      return platform === 'darwin' ? 'corespeechd ' : 'Natively';
   }
 }

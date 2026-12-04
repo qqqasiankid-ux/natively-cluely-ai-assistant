@@ -81,7 +81,7 @@ if (NOTICES) {
   (window as any).electronAPI = {
     ...(window as any).electronAPI,
     // `&pack=1`: the key is a Light pack (the banner offers more hours, not Settings).
-    getNativelyUsage: async () => ({
+    getUsage: async () => ({
       ok: true,
       ...(new URLSearchParams(location.search).get('pack') === '1'
         ? { plan: 'pack_light', billing_period: 'pack' }

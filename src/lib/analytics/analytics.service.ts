@@ -1,6 +1,5 @@
-// GA4 Analytics via manual gtag.js injection
-// Works in Electron by dynamically loading the gtag script into the renderer DOM
-// Only requires the public Measurement ID — no API secrets needed
+// Local analytics only. Do not load a remote script in this renderer:
+// it holds window.electronAPI, so a compromised tag would be arbitrary JS.
 
 import { answerFailureCause, looksLikeUserStop } from '../funnel/answerFailure.mjs';
 
@@ -46,19 +45,6 @@ interface SessionDurationPayload {
     idle_seconds?: number;
 }
 
-// --- Configuration ---
-
-const GA4_MEASUREMENT_ID = "G-494RMJ2G6E";
-const APP_VERSION = "1.1.3";
-
-// Extend window to include gtag/dataLayer
-declare global {
-    interface Window {
-        dataLayer: any[];
-        gtag: (...args: any[]) => void;
-    }
-}
-
 // --- Provider Detection ---
 
 /** Detect if a model is running locally (Ollama) or in the cloud */
@@ -87,8 +73,8 @@ export function detectProviderType(modelName: string): ModelProviderType {
 // The same moments, reported to Natively's own funnel as "this feature was used
 // today" (src/lib/funnel). The main process allows one event per feature per
 // day and nothing but the feature's name, and does nothing at all when Usage
-// statistics is off. Deliberately independent of whether the GA4 script above
-// loaded: a blocked script must not hide what people use.
+// statistics is off. Independent of the local logger below: the funnel goes
+// through the main process.
 
 type FunnelFeature =
     | 'answer' | 'follow_up' | 'recap' | 'suggest_questions' | 'clarify' | 'brainstorm'
@@ -147,73 +133,13 @@ class AnalyticsService {
         return AnalyticsService.instance;
     }
 
-    // Undetectable mode sends nothing to Google (audit 2026-12-02). The flag
-    // used to be set only by the launcher, after an async IPC call, so the
-    // overlay and the other windows loaded gtag.js and sent events in
-    // undetectable mode. Every window now learns the state before it starts
-    // analytics (startAnalytics), every event checks it (trackEvent), and
-    // GA's own opt-out flag stops an already-loaded gtag.js from sending.
     public setUndetectable(isUndetectable: boolean): void {
         this.undetectable = isUndetectable;
-        try {
-            (window as any)[`ga-disable-${GA4_MEASUREMENT_ID}`] = isUndetectable;
-        } catch { /* no window: nothing loaded to stop */ }
-    }
-
-    public isUndetectable(): boolean {
-        return this.undetectable;
-    }
-
-    /**
-     * Start analytics in this window once the undetectable state is known.
-     * Fails closed: if the state cannot be read, nothing is loaded.
-     * Resolves true when analytics is running.
-     */
-    public async startAnalytics(readUndetectable: (() => Promise<boolean>) | undefined): Promise<boolean> {
-        let undetectable = true;
-        try {
-            if (readUndetectable) undetectable = (await readUndetectable()) === true;
-        } catch {
-            undetectable = true;
-        }
-        this.setUndetectable(undetectable);
-        this.initAnalytics();
-        return this.initialized && !this.undetectable;
     }
 
     public initAnalytics(): void {
         if (this.initialized || this.undetectable) return;
-
-        try {
-            // 1. Initialize dataLayer
-            window.dataLayer = window.dataLayer || [];
-            window.gtag = function () {
-                window.dataLayer.push(arguments);
-            };
-            window.gtag('js', new Date());
-
-            // 2. Configure GA4 with privacy settings
-            window.gtag('config', GA4_MEASUREMENT_ID, {
-                anonymize_ip: true,
-                send_page_view: false,
-                cookie_flags: 'SameSite=None;Secure',
-                app_version: APP_VERSION,
-            });
-
-            // 3. Inject the gtag.js script
-            const script = document.createElement('script');
-            script.async = true;
-            script.src = `https://www.googletagmanager.com/gtag/js?id=${GA4_MEASUREMENT_ID}`;
-            script.onerror = () => {
-                console.warn("[Analytics] Failed to load gtag.js — analytics disabled.");
-            };
-            document.head.appendChild(script);
-
-            this.initialized = true;
-            console.log(`[Analytics] Initialized (v${APP_VERSION}) via gtag.js injection.`);
-        } catch (error) {
-            console.warn("[Analytics] Initialization failed:", error);
-        }
+        this.initialized = true;
     }
 
     // --- Tracking Methods ---
@@ -333,20 +259,8 @@ class AnalyticsService {
     // --- Core Event Sender ---
 
     private trackEvent(eventName: AnalyticsEventName, payload?: Record<string, any>): void {
-        if (!this.initialized || this.undetectable) return;
-        if (import.meta.env?.DEV) {
+        if (import.meta.env.DEV) {
             console.log(`[Analytics] ${eventName}`, payload);
-        }
-
-        try {
-            if (typeof window.gtag === 'function') {
-                window.gtag('event', eventName, {
-                    app_version: APP_VERSION,
-                    ...payload
-                });
-            }
-        } catch (error) {
-            console.warn("[Analytics] Failed to send event:", error);
         }
     }
 }

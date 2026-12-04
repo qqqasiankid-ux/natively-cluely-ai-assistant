@@ -5,15 +5,15 @@ Status: designed, not yet built.
 
 ## The problem
 
-Natively decides whether a model can receive a screenshot mostly from a
+Vexl decides whether a model can receive a screenshot mostly from a
 hand-written list of model-name prefixes (`getModelCapabilities().supportsImages`
 in `electron/llm/modelCapabilities.ts`). Anything not on the list is treated as
 text-only. Every new model family is therefore blocked until someone edits code,
-and several providers already publish the answer that Natively ignores.
+and several providers already publish the answer that Vexl ignores.
 
 ### Evidence (measured 2026-09-30)
 
-| Source | Models that accept images | Natively says text-only |
+| Source | Models that accept images | Vexl says text-only |
 |---|---|---|
 | OpenRouter catalogue (`architecture.input_modalities`, 464 models) | 296 | **142**, of which: Qwen 20, Mistral 15, OpenAI 11, Google 9, xAI 8, Z.ai 6, Meta 6 |
 | The same models judged by bare name (direct-provider judgement) | | **85** (Grok 4.x, Qwen 3.x, GLM 5.3 Flash, DeepSeek V4.1 Flash, Kimi K3, …) |
@@ -62,7 +62,7 @@ capability must be known before a screenshot is sent.
 9. The registry's OpenAI rung claims `gpt-4o` but `generateWithOpenai` uses the
    selected OpenAI model, which may be text-only.
 10. The streaming chain front-loads gateways, Codex and local picks but not a
-    selected *direct* model (Claude, Gemini, Natively), so OpenAI (priority 0)
+    selected *direct* model (Claude, Gemini, Vexl), so OpenAI (priority 0)
     wins another vendor's turn.
 
 ## Decisions (Evin)
@@ -83,7 +83,7 @@ It answers **yes / no / unknown** plus the source (`override`, `provider`,
 `test`, `names`), and it combines two separate questions, both of which must be
 yes:
 
-- **Can this route carry an image?** A static property of Natively's adapter per
+- **Can this route carry an image?** A static property of Vexl's adapter per
   provider. Direct DeepSeek's adapter dropped images until phase 3b; it now
   attaches them (OpenAI `image_url` parts, measured live). Which DeepSeek model
   may be sent one is the second question: Flash is known to read images, and
@@ -268,7 +268,7 @@ In Settings › AI Providers, each model row gets **Reads images: Auto / On / Of
      different selection (another model, an edited custom command) starts
      clean, and every credential setter clears its own rungs. Without this a
      retired model's one-day demotion carried over to the next model picked.
-   - A selected direct OpenAI, Claude, Gemini, Groq, Natively or Antigravity
+   - A selected direct OpenAI, Claude, Gemini, Groq, Vexl or Antigravity
      model reads its own screenshot first when the resolver says it reads
      images. Each vendor's fixed vision model stays as a fallback. A text-only
      or unknown selection gets no rung of its own and the fallback order is
@@ -300,7 +300,7 @@ In Settings › AI Providers, each model row gets **Reads images: Auto / On / Of
      endpoint or a local cURL provider selected, only local rungs remain. A
      local endpoint that reads images runs the pre-pass; Ollama gets none.
    - **The after-the-answer record is exempt** (Evin, 2026-10-01, after the
-     review showed the consequence). After each screenshot answer Natively
+     review showed the consequence). After each screenshot answer Vexl
      stores the screen's text so a later turn can quote it
      (`transcribeScreenForMemory`, the same registry, `userAction:
      'transcribe'`). Evin's rule: in "Keep screenshots on this device" mode it
@@ -429,7 +429,7 @@ In Settings › AI Providers, each model row gets **Reads images: Auto / On / Of
 | 2 | full suite | OpenRouter text-only model before / after | yes |
 | 3a | full suite | one-time test through 7 real models | **not run** (closed by Evin, 2026-10-01: the machine was held by another session's app). Unverified: the app starting the test at startup and writing the `tests` section of `vision-capabilities.json`. Covered instead by the startup-order unit test and the script run. |
 | 3b | full suite | DeepSeek Flash reads a real screenshot; Pro refused | **not run**, same reason |
-| 5a | full suite | Gemini Flash / Pro / Natively selected, with an OpenAI key present, before / after | not run (no renderer change) |
+| 5a | full suite | Gemini Flash / Pro / Vexl selected, with an OpenAI key present, before / after | not run (no renderer change) |
 | 5b | full suite | the real registry + pre-pass chain: DeepSeek Flash answers in 1.6–1.9 s; Pro not tried; cloud order unchanged with Gemini keyed | not run (no renderer change) |
 | 5c-1 | full suite | none possible: no Ollama on the development machine; a fake Ollama HTTP server, requests asserted on the wire | not run |
 | 5c-2 | full suite | the on-the-spot test with the real DeepSeek adapter (Pro: tested, refused); the local-endpoint path against a fake endpoint on loopback | not run |

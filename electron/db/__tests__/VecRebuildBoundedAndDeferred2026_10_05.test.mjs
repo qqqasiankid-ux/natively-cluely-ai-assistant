@@ -492,7 +492,7 @@ describe('a profile from a released build', () => {
     d.prepare(`INSERT INTO vec_summaries_${W}(summary_id, embedding) VALUES (?, ?)`).run(BigInt(sumId), wide(2));
     d.prepare(`DELETE FROM app_state WHERE key LIKE 'vec_%'`).run();
     close();
-    const file = path.join(tmp, 'natively.db');
+    const file = path.join(tmp, 'app.db');
     const before = fs.statSync(file).size;
     assert.ok(before > 24 * 1024 * 1024, `precondition: two default blocks (${(before / 1048576).toFixed(1)} MB)`);
 
@@ -703,7 +703,7 @@ describe('wiring', () => {
   test('the migration no longer copies vectors itself', () => {
     const src = read('electron/db/DatabaseManager.ts');
     const block = src.slice(src.indexOf('if (version < 30) {'), src.indexOf('if (version < 31) {'));
-    assert.match(block, /this\.repairVecTables\(\{ fromMigration: true \}\);\s*\n\s*this\.db\.pragma\('user_version = 30'\);/);
+    assert.match(block, /this\.repairVecTables\(\{ fromMigration: true \}\);\s*\n\s*this\.db!?\.pragma\('user_version = 30'\);/);
     assert.doesNotMatch(block, /reinsertVectorsFromBlobs|DROP TABLE/);
   });
 

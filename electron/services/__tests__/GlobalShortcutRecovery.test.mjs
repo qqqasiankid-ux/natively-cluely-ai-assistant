@@ -93,3 +93,21 @@ test('revalidateShortcuts only recovers dropped shortcuts (never unregisters)', 
     'revalidateShortcuts must skip still-live shortcuts via isRegistered().',
   );
 });
+
+test('lost-shortcut recovery is bounded, not an infinite retry loop', () => {
+  const km = read('electron/services/KeybindManager.ts');
+  const fn = km.slice(
+    km.indexOf('public revalidateShortcuts('),
+    km.indexOf('private startHealthCheck('),
+  );
+  assert.match(km, /MAX_SHORTCUT_RECOVERY_ATTEMPTS = 3/, 'a finite cap must exist');
+  assert.match(fn, /attempts >= KeybindManager\.MAX_SHORTCUT_RECOVERY_ATTEMPTS/, 'stop retrying after the cap');
+  assert.match(fn, /recordShortcutRecoveryFailure\(kb\.id, attempts\)/, 'count consecutive recovery failures');
+  assert.match(fn, /shortcutRecoveryFailures\.delete\(kb\.id\)/, 'reset the count on recovery or invalid accelerator');
+  assert.match(km, /this\.shortcutRecoveryFailures\.clear\(\)/, 'a full re-registration pass clears retry counts');
+  assert.match(km, /SHORTCUT_RECOVERY_BASE_DELAY_MS = 10_000/, 'bounded backoff starts at the health-check interval');
+  assert.match(km, /SHORTCUT_RECOVERY_MAX_DELAY_MS = 160_000/, 'backoff has an upper bound');
+  assert.match(km, /SHORTCUT_RECOVERY_JITTER_RATIO = 0\.25/, 'recovery retry has jitter');
+  assert.match(km, /shortcutRecoveryNextAt/, 'per-shortcut retry time is tracked');
+  assert.match(fn, /Date\.now\(\) < nextAt/, 'do not retry before the bounded backoff expires');
+});

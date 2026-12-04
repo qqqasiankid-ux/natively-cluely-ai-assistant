@@ -1,3 +1,4 @@
+import { brandOrNeutral, neutralizeBrandText } from '../../lib/brandLabel.ts';
 /**
  * Sections for the meeting overlay's model dropdown (ModelSelectorWindow).
  *
@@ -31,7 +32,7 @@ export interface ModelSelectorGroup {
 }
 
 const GROUP_LABELS: Record<string, string> = {
-    natively: 'Natively',
+    natively: brandOrNeutral('Natively'),
     gemini: 'Google',
     openai: 'OpenAI',
     claude: 'Anthropic',
@@ -41,7 +42,6 @@ const GROUP_LABELS: Record<string, string> = {
     openrouter: 'OpenRouter',
     fluxion: 'Sidrune',
     agentrouter: 'AgentRouter',
-    opencode: 'OpenCode',
     antigravity: 'Antigravity',
     'codex-cli': 'OpenAI Codex',
     litellm: 'LiteLLM',
@@ -62,7 +62,6 @@ const SUFFIX_TAGS: Record<string, string[]> = {
     litellm: ['LiteLLM'],
     ninerouter: ['9Router'],
     agentrouter: ['AgentRouter'],
-    opencode: ['OpenCode'],
 };
 
 /** Host names the built-in lists prefix, e.g. "Groq Qwen 3.8". */
@@ -79,7 +78,7 @@ export function modelSelectorGroupKey(model: ModelSelectorOption): string {
 }
 
 export function modelSelectorGroupLabel(key: string): string {
-    if (GROUP_LABELS[key]) return GROUP_LABELS[key];
+    if (GROUP_LABELS[key]) return neutralizeBrandText(GROUP_LABELS[key]);
     if (key === 'other') return 'Other';
     return key.replace(/[_-]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
 }

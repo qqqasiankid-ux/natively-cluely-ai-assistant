@@ -1,13 +1,17 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
+import { isAppPreloadOrigin } from './utils/windowOpenPolicy';
 import type { SkillUploadPayload } from './services/skills/SkillValidator';
 import type { NativelyUsageResponse, NativelyPlansResponse, NativelyPackKeyState } from '../src/types/nativelyUsage';
-import type { LastCheckout } from '../src/types/lastCheckout';
 import type { MeetingOutputsApi } from '../src/types/meetingOutputs';
 import type { ConnectorsApi } from '../src/types/connectors';
 import type { AutoAnswerModelInstall, AutoAnswerModelSavings } from './premium/autoAnswer';
 type AutoAnswerModelState = { install: AutoAnswerModelInstall; savings: AutoAnswerModelSavings; judgeViaNatively?: boolean };
 import { PAGE_CAPTURE_FALLBACK_CHANNEL, PAGE_CAPTURE_STARTED_CHANNEL, type PageCaptureFallbackNotice } from './services/pageCaptureFallback';
 import type { CalendarSourceId as CalendarSourceIdInfo, CalendarSourceStatus as CalendarSourceStatusInfo } from './services/calendar/providers/types';
+
+type AppUsageResponse = NativelyUsageResponse;
+type AppPlansResponse = NativelyPlansResponse;
+type AppPackKeyState = NativelyPackKeyState;
 
 /**
  * Metadata the companion extension sends with a captured page (drives the
@@ -120,8 +124,6 @@ interface MeetingOfferPayload {
   body: string;
   autoStartAt: number | null;
 }
-
-type RepoBriefsState = { repos: import('./services/repoBrief/RepoBriefManager').RepoBriefView[]; suggestions: import('./services/repoBrief/githubRepoLinks').RepoSuggestion[]; max: number };
 
 interface ElectronAPI {
   updateContentDimensions: (dimensions: { width: number; height: number }) => Promise<void>;
@@ -252,7 +254,10 @@ interface ElectronAPI {
   getDisabledProviders: () => Promise<string[]>;
   setDisabledProviders: (providers: string[]) => Promise<{ success: boolean; error?: string }>;
   setCloudEnabledModels: (provider: string, models: string[]) => Promise<{ success: boolean; error?: string }>;
-  setNativelyApiKey: (apiKey: string) => Promise<{ success: boolean; error?: string; proPending?: boolean; proError?: string; storedAs?: 'pack' }>;
+  setApiKey: (apiKey: string) => Promise<{ success: boolean; error?: string; proPending?: boolean; proError?: string; storedAs?: 'pack' }>;
+  setAppApiKey: (apiKey: string) => Promise<{ success: boolean; error?: string; proPending?: boolean; proError?: string; storedAs?: 'pack' }>;
+  /** @deprecated Use setAppApiKey. */
+  setNativelyApiKey?: (apiKey: string) => Promise<{ success: boolean; error?: string; proPending?: boolean; proError?: string; storedAs?: 'pack' }>;
   // ── In-app review / testimonial prompt ─────────────────────────────────
   reviewGetPromptState: () => Promise<{
     ok: boolean;
@@ -286,16 +291,39 @@ interface ElectronAPI {
   // Shape imported, not restated. This used to be written out here AND in
   // src/types/electron.d.ts, so the resource model would have had to be
   // remembered in three places.
-  getNativelyUsage: (force?: boolean, which?: 'active' | 'main' | 'pack') => Promise<NativelyUsageResponse>;
-  getNativelyUpgradeLink: (family?: 'pack' | 'plan') => Promise<{ ok: boolean; token?: string | null; email?: string | null; error?: string }>;
-  nativelyYearlyUpgrade: (plan: string, expectedAmount?: number) => Promise<{ ok: boolean; changed?: boolean; error?: string; preview?: { plan: string; amount: number; currency: string } | null }>;
-  getNativelyPackKey: () => Promise<NativelyPackKeyState>;
-  removeNativelyPackKey: () => Promise<{ ok: boolean; error?: string }>;
-  onNativelyPackFallbackChanged: (cb: (state: { held: boolean; inUse: boolean; until: string | null; reason: string }) => void) => () => void;
+  getUsage: (force?: boolean, which?: 'active' | 'main' | 'pack') => Promise<AppUsageResponse>;
+  getAppUsage: (force?: boolean, which?: 'active' | 'main' | 'pack') => Promise<AppUsageResponse>;
+  /** @deprecated Use getAppUsage. */
+  getNativelyUsage?: (force?: boolean, which?: 'active' | 'main' | 'pack') => Promise<AppUsageResponse>;
+  getUpgradeLink: (family?: 'pack' | 'plan') => Promise<{ ok: boolean; token?: string | null; email?: string | null; error?: string }>;
+  getAppUpgradeLink: (family?: 'pack' | 'plan') => Promise<{ ok: boolean; token?: string | null; email?: string | null; error?: string }>;
+  /** @deprecated Use getAppUpgradeLink. */
+  getNativelyUpgradeLink?: (family?: 'pack' | 'plan') => Promise<{ ok: boolean; token?: string | null; email?: string | null; error?: string }>;
+  yearlyUpgrade: (plan: string, expectedAmount?: number) => Promise<{ ok: boolean; changed?: boolean; error?: string; preview?: { plan: string; amount: number; currency: string } | null }>;
+  /** @deprecated Use yearlyUpgrade. */
+  nativelyYearlyUpgrade?: (plan: string, expectedAmount?: number) => Promise<{ ok: boolean; changed?: boolean; error?: string; preview?: { plan: string; amount: number; currency: string } | null }>;
+  getPackKey: () => Promise<AppPackKeyState>;
+  getAppPackKey: () => Promise<AppPackKeyState>;
+  /** @deprecated Use getAppPackKey. */
+  getNativelyPackKey?: () => Promise<AppPackKeyState>;
+  removePackKey: () => Promise<{ ok: boolean; error?: string }>;
+  removeAppPackKey: () => Promise<{ ok: boolean; error?: string }>;
+  /** @deprecated Use removeAppPackKey. */
+  removeNativelyPackKey?: () => Promise<{ ok: boolean; error?: string }>;
+  onPackFallbackChanged: (cb: (state: { held: boolean; inUse: boolean; until: string | null; reason: string }) => void) => () => void;
+  onAppPackFallbackChanged: (cb: (state: { held: boolean; inUse: boolean; until: string | null; reason: string }) => void) => () => void;
+  /** @deprecated Use onAppPackFallbackChanged. */
+  onNativelyPackFallbackChanged?: (cb: (state: { held: boolean; inUse: boolean; until: string | null; reason: string }) => void) => () => void;
   /** The plan catalog — allowances and prices, straight from the server, so the
    *  plan table never carries its own copy of numbers the server enforces. */
-  getNativelyPlans: () => Promise<NativelyPlansResponse>;
-  resendNativelyKey: (email: string) => Promise<{ ok: boolean; message?: string; error?: string }>;
+  getPlans: () => Promise<AppPlansResponse>;
+  getAppPlans: () => Promise<AppPlansResponse>;
+  /** @deprecated Use getAppPlans. */
+  getNativelyPlans?: () => Promise<AppPlansResponse>;
+  resendKey: (email: string) => Promise<{ ok: boolean; message?: string; error?: string }>;
+  resendAppKey: (email: string) => Promise<{ ok: boolean; message?: string; error?: string }>;
+  /** @deprecated Use resendAppKey. */
+  resendNativelyKey?: (email: string) => Promise<{ ok: boolean; message?: string; error?: string }>;
   getStoredCredentials: () => Promise<{
     /** Any AI route of the user's own (trialPolicy.hasOwnAiKey: custom and cURL providers count). */
     hasOwnAiKey?: boolean;
@@ -382,8 +410,6 @@ interface ElectronAPI {
   cardsRecord: (id: string, outcome: string, meta?: { until?: number }) => Promise<{ ok: boolean; ledger?: any; error?: string }>;
   /** Report a funnel event only the renderer can see (a card on screen, a locked feature opened). */
   funnelTrack: (eventType: string, props?: Record<string, string | number | boolean>) => Promise<{ ok: boolean; result?: string; error?: string }>;
-  /** The last checkout link this install opened (null when none, or while Usage statistics is off). */
-  funnelLastCheckout: () => Promise<LastCheckout | null>;
   cardsImportLegacy: (legacy: Record<string, unknown>) => Promise<{ ok: boolean; ledger?: any; error?: string }>;
   onCardsChanged: (cb: (ledger: any) => void) => () => void;
   /** Emitted by `trial:start` so a trial claimed mid-session unlocks without a relaunch. */
@@ -709,8 +735,8 @@ interface ElectronAPI {
   openContextDebugFolder: () => Promise<{ ok: boolean; error?: string }>;
   clearContextDebugLogs: () => Promise<{ ok: boolean; removed?: number; error?: string }>;
   exportContextDebugSession: () => Promise<{ ok: boolean; path?: string; error?: string }>;
-  getHindsightConfig: () => Promise<{ baseUrl: string; hasApiKey: boolean; autoStart: boolean; serverCommand: string; llmProvider: string; available: boolean; mode: 'local' | 'cloud'; synthetic: boolean; explicitlyDisabled: boolean; authFailed: boolean }>;
-  setHindsightConfig: (cfg: { baseUrl?: string; apiKey?: string; autoStart?: boolean; serverCommand?: string; llmProvider?: string }) => Promise<{ success: boolean; healthy?: boolean; error?: string }>;
+  getHindsightConfig: () => Promise<{ baseUrl: string; hasApiKey: boolean; autoStart: boolean; llmProvider: string; available: boolean; mode: 'local' | 'cloud'; synthetic: boolean; explicitlyDisabled: boolean; authFailed: boolean }>;
+  setHindsightConfig: (cfg: { baseUrl?: string; apiKey?: string; autoStart?: boolean; llmProvider?: string }) => Promise<{ success: boolean; healthy?: boolean; error?: string }>;
   testHindsightConnection: () => Promise<{ healthy: boolean; error?: string }>;
   updateMeetingTitle: (id: string, title: string) => Promise<boolean>;
   updateMeetingSummary: (
@@ -789,6 +815,16 @@ interface ElectronAPI {
   // Groq Fast Text Mode
   getGroqFastTextMode: () => Promise<{ enabled: boolean }>;
   setGroqFastTextMode: (enabled: boolean) => Promise<{ success: boolean; error?: string }>;
+  getExamMode: () => Promise<boolean>;
+  setExamMode: (enabled: boolean) => Promise<{ success: boolean; enabled?: boolean; reason?: string }>;
+  clearPanic: () => Promise<{ success: boolean }>;
+  examPreflightCheck: () => Promise<{ checks: Array<{ name: string; ok: boolean; detail?: string }>; allOk: boolean }>;
+  onExamModeChanged: (callback: (enabled: boolean) => void) => () => void;
+  getSetting: (key: string) => Promise<unknown>;
+  setSetting: (key: string, value: unknown) => Promise<void>;
+  onProxyHealth: (callback: (data: { healthy: boolean }) => void) => () => void;
+  onExamError: (callback: (data: { message: string }) => void) => () => void;
+  setContentProtection: (enable: boolean) => Promise<{ success: boolean }>;
   getCodexCliConfig: () => Promise<{
     enabled: boolean;
     path: string;
@@ -898,6 +934,8 @@ interface ElectronAPI {
   showOverlay: () => Promise<void>;
   hideOverlay: () => Promise<void>;
   getMeetingActive: () => Promise<boolean>;
+  getRestorableAnswers: () => Promise<Array<{ kind: 'suggested' | 'manual' | 'refined'; answer: string; question: string; at: number }>>;
+  getSessionBudget: () => Promise<{ capTokens: number; spentTokens: number; remainingTokens: number; exhausted: boolean; refusedCalls: number } | null>;
   onMeetingStateChanged: (callback: (data: { isActive: boolean }) => void) => () => void;
   onWindowMaximizedChanged: (callback: (isMaximized: boolean) => void) => () => void;
   onEnsureExpanded: (callback: () => void) => () => void;
@@ -1210,11 +1248,6 @@ interface ElectronAPI {
   profileDraftOwnAnswers: () => Promise<{ success: boolean; written?: string[]; error?: string }>;
   onProfileOwnAnswersUpdated: (callback: (data: { written: string[] }) => void) => () => void;
   profileGetProfile: () => Promise<any>;
-  repoBriefsList: () => Promise<RepoBriefsState>;
-  repoBriefsAdd: (url: string, projectName?: string) => Promise<({ success: true } & RepoBriefsState) | { success: false; error?: string; proRequired?: boolean }>;
-  repoBriefsRemove: (key: string) => Promise<{ success: boolean } & Partial<RepoBriefsState>>;
-  repoBriefsRefresh: (key: string) => Promise<{ success: boolean; error?: string } & Partial<RepoBriefsState>>;
-  onRepoBriefsUpdated: (callback: (data: RepoBriefsState) => void) => () => void;
   profileGetCompanyDossier: () => Promise<any | null>;
   profileSelectFile: () => Promise<{
     success?: boolean;
@@ -1322,18 +1355,6 @@ interface ElectronAPI {
   getAutoAnswerAccess: () => Promise<{ available: boolean; allowed: boolean; basis: 'pro' | 'sharing' | 'none'; uploads: boolean; consent: { version: number; grantedAt: string } | null; enabled: boolean }>;
   setAutoAnswerTrainingConsent: (granted: boolean) => Promise<{ success: boolean; error?: string }>;
   onAutoAnswerAccessRequired: (callback: (info: { reason: string }) => void) => () => void;
-  /** A Pro mode switched off, or trial data removed, without Pro (services/proStandDownNotice.ts); null when it is gone. */
-  onProStandDownNotice: (callback: (notice: { modeName: string | null; pack: 'ai' | 'stt' | 'both' | null; removedResume: boolean; removedJd: boolean; at: number } | null) => void) => () => void;
-  /** The overlay's banner for it was closed or acted on. */
-  proStandDownNoticeSeen: () => Promise<{ success: boolean }>;
-  /** One of the user's own AI keys was refused for good (LLMHelper.onOwnKeyRefused). */
-  onOwnKeyRefused: (callback: (info: { provider: 'gemini' | 'groq' | 'openai' | 'deepseek' | 'claude'; reason: 'no_credit' | 'invalid' }) => void) => () => void;
-  /**
-   * #630: 'shown-after-mirror', the screen stopped mirroring and Natively,
-   * hidden during it, is back; 'shown-while-mirrored', the user showed it on a
-   * mirrored screen.
-   */
-  onMirrorNotice: (callback: (kind: 'shown-after-mirror' | 'shown-while-mirrored') => void) => () => void;
   getAutoAnswerModelStatus: () => Promise<AutoAnswerModelState>;
   installAutoAnswerModel: () => Promise<AutoAnswerModelState>;
   removeAutoAnswerModel: () => Promise<AutoAnswerModelState>;
@@ -1382,7 +1403,7 @@ interface ElectronAPI {
   }>;
   setScreenshotDisplay: (preference: string) => Promise<{ success: boolean; error?: string }>;
   /** Settings › Overlay › Answer length. get: what answers use now (Smart without Pro). */
-  getAnswerLength: () => Promise<{ value: 'shorter' | 'smart' | 'longer'; setByRealtimePrompt?: boolean }>;
+  getAnswerLength: () => Promise<{ value: 'shorter' | 'smart' | 'longer' }>;
   setAnswerLength: (value: 'shorter' | 'smart' | 'longer') => Promise<{ success: boolean; error?: string; message?: string }>;
   cropperPickDisplay: () => void;
   cropperDrag: (active: boolean) => void;
@@ -1484,7 +1505,7 @@ interface ElectronAPI {
     persisted?: boolean;
     error?: string;
   }>;
-  /** Present only in NATIVELY_E2E=1 sessions (F-117). */
+  /** Present only in unpackaged NATIVELY_E2E=1 sessions (F-117). */
   e2eInvoke?: (channel: string, ...args: any[]) => Promise<any>;
   modesUpdate: (
     id: string,
@@ -1629,7 +1650,16 @@ export const PROCESSING_EVENTS = {
   DEBUG_ERROR: 'debug-error',
 } as const;
 
-// Expose the Electron API to the renderer process
+// Preload has no `app`. defaultApp is true only for the Electron CLI (dev) and
+// unset on a signed build. Sandbox preload often drops it, so a binary under
+// node_modules/electron or node_modules/.cache is dev too. A .app elsewhere stays closed.
+const isPackaged =
+  (process as { defaultApp?: boolean }).defaultApp !== true &&
+  !/[/\\]node_modules[/\\](?:electron|\.cache)[/\\]/.test(process.execPath || '');
+
+// Expose the Electron API to the renderer process. A remote page that got here
+// by navigation must not receive the bridge (see will-navigate in main.ts).
+if (isAppPreloadOrigin(window.location.href)) {
 contextBridge.exposeInMainWorld('electronAPI', {
   // ── TEST-ONLY eval bridges (gated in main by NODE_ENV==='test') ──────────────
   // Exposed unconditionally but inert in production: the underlying IPC handlers
@@ -1833,6 +1863,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   showOverlay: () => ipcRenderer.invoke('show-overlay'),
   hideOverlay: () => ipcRenderer.invoke('hide-overlay'),
   getMeetingActive: () => ipcRenderer.invoke('get-meeting-active'),
+  getRestorableAnswers: () => ipcRenderer.invoke('get-restorable-answers'),
+  getSessionBudget: () => ipcRenderer.invoke('get-session-budget'),
   onMeetingStateChanged: (callback: (data: { isActive: boolean }) => void) => {
     const subscription = (_: any, data: { isActive: boolean }) => callback(data);
     ipcRenderer.on('meeting-state-changed', subscription);
@@ -1879,6 +1911,30 @@ contextBridge.exposeInMainWorld('electronAPI', {
   repairTccPermissions: () => ipcRenderer.invoke('repair-tcc-permissions'),
   setUndetectable: (state: boolean) => ipcRenderer.invoke('set-undetectable', state),
   getUndetectable: () => ipcRenderer.invoke('get-undetectable'),
+  getExamMode: () => ipcRenderer.invoke('get-exam-mode'),
+  setExamMode: (enabled: boolean) => ipcRenderer.invoke('set-exam-mode', enabled),
+  clearPanic: () => ipcRenderer.invoke('clear-panic'),
+  examPreflightCheck: () => ipcRenderer.invoke('exam-preflight-check'),
+  onExamModeChanged: (callback: (enabled: boolean) => void) => {
+    const subscription = (_: any, enabled: boolean) => callback(enabled);
+    ipcRenderer.on('exam-mode-changed', subscription);
+    return () => {
+      ipcRenderer.removeListener('exam-mode-changed', subscription);
+    };
+  },
+  getSetting: (key: string) => ipcRenderer.invoke('get-setting', key),
+  setSetting: (key: string, value: unknown) => ipcRenderer.invoke('set-setting', key, value),
+  onProxyHealth: (callback: (data: { healthy: boolean }) => void) => {
+    const subscription = (_: any, data: { healthy: boolean }) => callback(data);
+    ipcRenderer.on('proxy-health', subscription);
+    return () => { ipcRenderer.removeListener('proxy-health', subscription); };
+  },
+  onExamError: (callback: (data: { message: string }) => void) => {
+    const subscription = (_: any, data: { message: string }) => callback(data);
+    ipcRenderer.on('exam-error', subscription);
+    return () => { ipcRenderer.removeListener('exam-error', subscription); };
+  },
+  setContentProtection: (enable: boolean) => ipcRenderer.invoke('set-content-protection', enable),
   setOverlayMousePassthrough: (enabled: boolean) =>
     ipcRenderer.invoke('set-overlay-mouse-passthrough', enabled),
   toggleOverlayMousePassthrough: () => ipcRenderer.invoke('toggle-overlay-mouse-passthrough'),
@@ -1997,7 +2053,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.invoke('switch-to-ollama', model, url),
   switchToGemini: (apiKey?: string, modelId?: string) =>
     ipcRenderer.invoke('switch-to-gemini', apiKey, modelId),
-  testLlmConnection: (provider: 'gemini' | 'groq' | 'openai' | 'claude' | 'deepseek' | 'nvidia_nim' | 'openrouter' | 'fluxion' | 'agentrouter' | 'opencode', apiKey: string) =>
+  testLlmConnection: (provider: 'gemini' | 'groq' | 'openai' | 'claude' | 'deepseek' | 'nvidia_nim' | 'openrouter' | 'fluxion' | 'agentrouter', apiKey: string) =>
     ipcRenderer.invoke('test-llm-connection', provider, apiKey),
   selectServiceAccount: () => ipcRenderer.invoke('select-service-account'),
 
@@ -2018,15 +2074,13 @@ contextBridge.exposeInMainWorld('electronAPI', {
   getAvailableNinerouterModels: () => ipcRenderer.invoke('get-available-ninerouter-models'),
   refreshNinerouterModels: () => ipcRenderer.invoke('refresh-ninerouter-models'),
   testNinerouterConnection: (config?: { apiKey?: string; baseURL?: string }) => ipcRenderer.invoke('test-ninerouter-connection', config),
-  // OpenCode — one key, four wire protocols. Models are stored prefixed
-  // (`opencode/<id>`); the metadata that decides the protocol is persisted main-side.
-  setOpencodeApiKey: (apiKey: string) => ipcRenderer.invoke('set-opencode-api-key', apiKey),
-  getAvailableOpencodeModels: () => ipcRenderer.invoke('get-available-opencode-models'),
   getCloudFetchedModels: () => ipcRenderer.invoke('get-cloud-fetched-models'),
   getDisabledProviders: () => ipcRenderer.invoke('get-disabled-providers'),
   setDisabledProviders: (providers: string[]) => ipcRenderer.invoke('set-disabled-providers', providers),
   setCloudEnabledModels: (provider: string, models: string[]) => ipcRenderer.invoke('set-cloud-enabled-models', provider, models),
-  setNativelyApiKey: (apiKey: string) => ipcRenderer.invoke('set-natively-api-key', apiKey),
+  setApiKey: (apiKey: string) => ipcRenderer.invoke('set-app-api-key', apiKey),
+  setAppApiKey: (apiKey: string) => ipcRenderer.invoke('set-app-api-key', apiKey),
+  setNativelyApiKey: (apiKey: string) => ipcRenderer.invoke('set-app-api-key', apiKey),
 
   // ── In-app review / testimonial prompt ─────────────────────────────────
   reviewGetPromptState: () => ipcRenderer.invoke('review:get-prompt-state'),
@@ -2043,19 +2097,44 @@ contextBridge.exposeInMainWorld('electronAPI', {
     can_use_publicly: boolean;
     display_name_publicly: boolean;
   }) => ipcRenderer.invoke('review:update-testimonial', payload),
+  getUsage: (force?: boolean, which?: 'active' | 'main' | 'pack') =>
+    ipcRenderer.invoke('get-app-usage', force || which ? { ...(force ? { force: true } : {}), ...(which ? { which } : {}) } : undefined),
+  getAppUsage: (force?: boolean, which?: 'active' | 'main' | 'pack') =>
+    ipcRenderer.invoke('get-app-usage', force || which ? { ...(force ? { force: true } : {}), ...(which ? { which } : {}) } : undefined),
   getNativelyUsage: (force?: boolean, which?: 'active' | 'main' | 'pack') =>
-    ipcRenderer.invoke('get-natively-usage', force || which ? { ...(force ? { force: true } : {}), ...(which ? { which } : {}) } : undefined),
-  getNativelyUpgradeLink: (family?: 'pack' | 'plan') => ipcRenderer.invoke('get-natively-upgrade-link', family),
-  nativelyYearlyUpgrade: (plan: string, expectedAmount?: number) => ipcRenderer.invoke('natively-yearly-upgrade', plan, expectedAmount),
-  getNativelyPackKey: () => ipcRenderer.invoke('get-natively-pack-key'),
-  removeNativelyPackKey: () => ipcRenderer.invoke('remove-natively-pack-key'),
+    ipcRenderer.invoke('get-app-usage', force || which ? { ...(force ? { force: true } : {}), ...(which ? { which } : {}) } : undefined),
+  getUpgradeLink: (family?: 'pack' | 'plan') => ipcRenderer.invoke('get-app-upgrade-link', family),
+  getAppUpgradeLink: (family?: 'pack' | 'plan') => ipcRenderer.invoke('get-app-upgrade-link', family),
+  getNativelyUpgradeLink: (family?: 'pack' | 'plan') => ipcRenderer.invoke('get-app-upgrade-link', family),
+  yearlyUpgrade: (plan: string, expectedAmount?: number) => ipcRenderer.invoke('app-yearly-upgrade', plan, expectedAmount),
+  nativelyYearlyUpgrade: (plan: string, expectedAmount?: number) => ipcRenderer.invoke('app-yearly-upgrade', plan, expectedAmount),
+  getPackKey: () => ipcRenderer.invoke('get-app-pack-key'),
+  getAppPackKey: () => ipcRenderer.invoke('get-app-pack-key'),
+  getNativelyPackKey: () => ipcRenderer.invoke('get-app-pack-key'),
+  removePackKey: () => ipcRenderer.invoke('remove-app-pack-key'),
+  removeAppPackKey: () => ipcRenderer.invoke('remove-app-pack-key'),
+  removeNativelyPackKey: () => ipcRenderer.invoke('remove-app-pack-key'),
+  onPackFallbackChanged: (cb: (state: { held: boolean; inUse: boolean; until: string | null; reason: string }) => void) => {
+    const handler = (_: unknown, state: { held: boolean; inUse: boolean; until: string | null; reason: string }) => cb(state);
+    ipcRenderer.on('app-pack-fallback-changed', handler);
+    return () => { ipcRenderer.removeListener('app-pack-fallback-changed', handler); };
+  },
+  onAppPackFallbackChanged: (cb: (state: { held: boolean; inUse: boolean; until: string | null; reason: string }) => void) => {
+    const handler = (_: unknown, state: { held: boolean; inUse: boolean; until: string | null; reason: string }) => cb(state);
+    ipcRenderer.on('app-pack-fallback-changed', handler);
+    return () => { ipcRenderer.removeListener('app-pack-fallback-changed', handler); };
+  },
   onNativelyPackFallbackChanged: (cb: (state: { held: boolean; inUse: boolean; until: string | null; reason: string }) => void) => {
     const handler = (_: unknown, state: { held: boolean; inUse: boolean; until: string | null; reason: string }) => cb(state);
-    ipcRenderer.on('natively-pack-fallback-changed', handler);
-    return () => { ipcRenderer.removeListener('natively-pack-fallback-changed', handler); };
+    ipcRenderer.on('app-pack-fallback-changed', handler);
+    return () => { ipcRenderer.removeListener('app-pack-fallback-changed', handler); };
   },
-  getNativelyPlans: () => ipcRenderer.invoke('get-natively-plans'),
-  resendNativelyKey: (email: string) => ipcRenderer.invoke('resend-natively-key', email),
+  getPlans: () => ipcRenderer.invoke('get-app-plans'),
+  getAppPlans: () => ipcRenderer.invoke('get-app-plans'),
+  getNativelyPlans: () => ipcRenderer.invoke('get-app-plans'),
+  resendKey: (email: string) => ipcRenderer.invoke('resend-app-key', email),
+  resendAppKey: (email: string) => ipcRenderer.invoke('resend-app-key', email),
+  resendNativelyKey: (email: string) => ipcRenderer.invoke('resend-app-key', email),
   getStoredCredentials: () => ipcRenderer.invoke('get-stored-credentials'),
   // R-10 resolution flow: ambiguous credential stores (names + last-4 only).
   getAmbiguousCredentialStores: () => ipcRenderer.invoke('credentials:get-ambiguous-stores'),
@@ -2096,7 +2175,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
   cardsGet: () => ipcRenderer.invoke('cards:get'),
   cardsRecord: (id: string, outcome: string, meta?: { until?: number }) => ipcRenderer.invoke('cards:record', id, outcome, meta),
   funnelTrack: (eventType: string, props?: Record<string, string | number | boolean>) => ipcRenderer.invoke('funnel:track', eventType, props),
-  funnelLastCheckout: () => ipcRenderer.invoke('funnel:last-checkout'),
   cardsImportLegacy: (legacy: Record<string, unknown>) => ipcRenderer.invoke('cards:import-legacy', legacy),
   onCardsChanged: (cb: (ledger: any) => void) => {
     const sub = (_: any, ledger: any) => cb(ledger);
@@ -2634,7 +2712,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   clearContextDebugLogs: () => ipcRenderer.invoke('context-debug:clear'),
   exportContextDebugSession: () => ipcRenderer.invoke('context-debug:export'),
   getHindsightConfig: () => ipcRenderer.invoke('hindsight-config:get'),
-  setHindsightConfig: (cfg: { baseUrl?: string; apiKey?: string; autoStart?: boolean; serverCommand?: string; llmProvider?: string; enableMemory?: boolean }) => ipcRenderer.invoke('hindsight-config:set', cfg),
+  setHindsightConfig: (cfg: { baseUrl?: string; apiKey?: string; autoStart?: boolean; llmProvider?: string; enableMemory?: boolean }) => ipcRenderer.invoke('hindsight-config:set', cfg),
   testHindsightConnection: () => ipcRenderer.invoke('hindsight-config:test'),
   updateMeetingTitle: (id: string, title: string) =>
     ipcRenderer.invoke('update-meeting-title', { id, title }),
@@ -3539,15 +3617,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
     return () => { ipcRenderer.removeListener('profile:own-answers-updated', subscription); };
   },
   profileGetProfile: () => ipcRenderer.invoke('profile:get-profile'),
-  repoBriefsList: () => ipcRenderer.invoke('repo-briefs:list'),
-  repoBriefsAdd: (url: string, projectName?: string) => ipcRenderer.invoke('repo-briefs:add', url, projectName),
-  repoBriefsRemove: (key: string) => ipcRenderer.invoke('repo-briefs:remove', key),
-  repoBriefsRefresh: (key: string) => ipcRenderer.invoke('repo-briefs:refresh', key),
-  onRepoBriefsUpdated: (callback: (data: any) => void) => {
-    const subscription = (_: any, data: any) => callback(data);
-    ipcRenderer.on('repo-briefs:updated', subscription);
-    return () => { ipcRenderer.removeListener('repo-briefs:updated', subscription); };
-  },
   profileGetCompanyDossier: () => ipcRenderer.invoke('profile:get-company-dossier'),
   profileSelectFile: () => ipcRenderer.invoke('profile:select-file'),
 
@@ -3591,7 +3660,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   setTavilyApiKey: (apiKey: string) => ipcRenderer.invoke('set-tavily-api-key', apiKey),
 
   // Dynamic Model Discovery & Live Catalog
-  fetchProviderModels: (provider: 'gemini' | 'groq' | 'openai' | 'claude' | 'deepseek' | 'nvidia_nim' | 'openrouter' | 'fluxion' | 'agentrouter' | 'opencode', apiKey: string) =>
+  fetchProviderModels: (provider: 'gemini' | 'groq' | 'openai' | 'claude' | 'deepseek' | 'nvidia_nim' | 'openrouter' | 'fluxion' | 'agentrouter', apiKey: string) =>
     ipcRenderer.invoke('fetch-provider-models', provider, apiKey),
   onLiveCatalogUpdated: (callback: (data: { provider?: string; models?: any[] }) => void) => {
     const subscription = (_: any, data: { provider?: string; models?: any[] }) => callback(data);
@@ -3600,7 +3669,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
       ipcRenderer.removeListener('models-catalog-updated', subscription);
     };
   },
-  setProviderPreferredModel: (provider: 'gemini' | 'groq' | 'openai' | 'claude' | 'deepseek' | 'nvidia_nim' | 'openrouter' | 'fluxion' | 'agentrouter' | 'litellm' | 'ninerouter' | 'opencode', modelId: string) =>
+  setProviderPreferredModel: (provider: 'gemini' | 'groq' | 'openai' | 'claude' | 'deepseek' | 'nvidia_nim' | 'openrouter' | 'fluxion' | 'agentrouter' | 'litellm' | 'ninerouter', modelId: string) =>
     ipcRenderer.invoke('set-provider-preferred-model', provider, modelId),
 
   // License Management
@@ -3675,22 +3744,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
   setAutoAnswerEnabled: (enabled: boolean) => ipcRenderer.invoke('set-auto-answer-enabled', enabled),
   getAutoAnswerAccess: () => ipcRenderer.invoke('auto-answer:get-access'),
   setAutoAnswerTrainingConsent: (granted: boolean) => ipcRenderer.invoke('auto-answer:set-training-consent', granted),
-  onMirrorNotice: (callback: (kind: 'shown-after-mirror' | 'shown-while-mirrored') => void) => {
-    const subscription = (_: unknown, kind: 'shown-after-mirror' | 'shown-while-mirrored') => callback(kind);
-    ipcRenderer.on('stealth:mirror-notice', subscription);
-    return () => { ipcRenderer.removeListener('stealth:mirror-notice', subscription); };
-  },
-  onProStandDownNotice: (callback: (notice: { modeName: string | null; pack: 'ai' | 'stt' | 'both' | null; removedResume: boolean; removedJd: boolean; at: number } | null) => void) => {
-    const subscription = (_: unknown, notice: { modeName: string | null; pack: 'ai' | 'stt' | 'both' | null; removedResume: boolean; removedJd: boolean; at: number } | null) => callback(notice);
-    ipcRenderer.on('pro:stand-down-notice', subscription);
-    return () => { ipcRenderer.removeListener('pro:stand-down-notice', subscription); };
-  },
-  proStandDownNoticeSeen: () => ipcRenderer.invoke('pro:stand-down-notice-seen'),
-  onOwnKeyRefused: (callback: (info: { provider: 'gemini' | 'groq' | 'openai' | 'deepseek' | 'claude'; reason: 'no_credit' | 'invalid' }) => void) => {
-    const subscription = (_: unknown, info: { provider: 'gemini' | 'groq' | 'openai' | 'deepseek' | 'claude'; reason: 'no_credit' | 'invalid' }) => callback(info);
-    ipcRenderer.on('own-key-refused', subscription);
-    return () => { ipcRenderer.removeListener('own-key-refused', subscription); };
-  },
   onAutoAnswerAccessRequired: (callback: (info: { reason: string }) => void) => {
     const subscription = (_: any, info: { reason: string }) => callback(info);
     ipcRenderer.on('auto-answer:access-required', subscription);
@@ -3848,8 +3901,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // passthrough let any renderer code reach every production channel
   // ('quit-app', 'set-openai-api-key', 'delete-meeting', …), defeating the
   // curated bridge's containment (F-117, live-reproduced in
-  // scripts/audit/F-117-repro.mjs). Undefined in shipped sessions.
-  ...(process.env.NATIVELY_E2E === '1'
+  // scripts/audit/F-117-repro.mjs). Undefined in shipped sessions — a packaged
+  // build ignores NATIVELY_E2E (CRITICAL-6).
+  ...(process.env.NATIVELY_E2E === '1' && !isPackaged
     ? {
         e2eInvoke: (channel: string, ...args: any[]) =>
           ipcRenderer.invoke(channel, ...args),
@@ -4042,7 +4096,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
 // Tell the main process this page has its bridge (preloadBridgeGuard.ts): a
 // page that loads without it gets reloaded, which it cannot ask for itself.
-try { ipcRenderer.send('natively:preload-ready'); } catch { /* the guard reloads us */ }
+// Only after the bridge was actually exposed — a remote origin must not claim it.
+try { ipcRenderer.send('app:preload-ready'); } catch { /* the guard reloads us */ }
+}
 
 // Renderer-side console forwarding to main-process log file.
 // When verbose logging is on, patch console.log/warn/error so that renderer

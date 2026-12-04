@@ -27,7 +27,7 @@ export interface CaptureSession {
   close(): void;
 }
 
-const PARTITION = 'natively-audio-fallback';
+const PARTITION = 'audio-fallback-capture';
 const START_TIMEOUT_MS = 15_000;
 const IDLE_CLOSE_MS = 15_000;
 
@@ -207,7 +207,7 @@ class CaptureHost {
       skipTaskbar: true,
       focusable: false,
       paintWhenInitiallyHidden: false,
-      title: 'Natively audio',
+      title: '',
       webPreferences: {
         preload: path.join(dir, 'captureWindowPreload.js'),
         partition: PARTITION,
@@ -219,6 +219,7 @@ class CaptureHost {
       },
     });
     this.win = win;
+    win.setContentProtection(true);
     win.webContents.ipc.on(CAPTURE_EVENT_CHANNEL, (_event, payload) => this.onEvent(payload));
     win.webContents.on('render-process-gone', (_event, details) => {
       console.error(`[AudioFallback] Capture page gone (${details.reason})`);

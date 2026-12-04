@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
-import { MessageSquare, Camera, Zap, Eye } from 'lucide-react';
+import { MessageSquare, Camera, Zap, Eye, Shield } from 'lucide-react';
+import { applyExamModeToggle } from '../lib/applyExamMode';
 import { useShortcuts } from '../hooks/useShortcuts';
 import { useResolvedTheme } from '../hooks/useResolvedTheme';
 import { getModifierSymbol } from '../utils/platformUtils';
@@ -72,7 +73,17 @@ const PopupToggle: React.FC<{
 const SettingsPopup = () => {
     const { shortcuts } = useShortcuts();
     const isLightTheme = useResolvedTheme() === 'light';
-    const [isUndetectable, setIsUndetectable] = useState(false);
+    const [isUndetectable, setIsUndetectable] = useState(() => {
+        try { return localStorage.getItem('natively_undetectable') === 'true'; } catch { return false; }
+    });
+    const [examMode, setExamMode] = useState(() => {
+        try { return localStorage.getItem('natively_exam_mode') === 'true'; } catch { return false; }
+    });
+    const [examError, setExamError] = useState('');
+    const [examLoading, setExamLoading] = useState(false);
+    const [stealthProxy, setStealthProxy] = useState('');
+    const [deliveryMode, setDeliveryMode] = useState('');
+    const [preflightResults, setPreflightResults] = useState<Array<{name: string; ok: boolean; detail?: string}> | null>(null);
     const [useGroqFastText, setUseGroqFastText] = useState(() => {
         return localStorage.getItem('natively_groq_fast_text') === 'true';
     });
@@ -126,8 +137,18 @@ const SettingsPopup = () => {
         }
     };
 
+    const loadExamSettings = () => {
+        window.electronAPI?.getSetting?.('stealthProxy').then((v: unknown) => {
+            if (typeof v === 'string') setStealthProxy(v);
+        }).catch(() => {});
+        window.electronAPI?.getSetting?.('examDeliveryMode').then((v: unknown) => {
+            if (typeof v === 'string') setDeliveryMode(v);
+        }).catch(() => {});
+    };
+
     // Load Initial Data and refresh on focus
     useEffect(() => {
+        loadExamSettings();
         loadCredentials();
         const handleFocus = () => loadCredentials();
         window.addEventListener('focus', handleFocus);
@@ -142,16 +163,28 @@ const SettingsPopup = () => {
         // @ts-ignore
         const unsubscribeShown = window.electronAPI?.onSettingsWindowShown?.(() => {
             loadCredentials();
+            loadExamSettings();
             try {
                 // Undetectable's INITIAL fetch is mount-only; its change
                 // listener only covers changes made while this window exists.
                 window.electronAPI?.getUndetectable?.().then((state: boolean) => setIsUndetectable(state));
+                window.electronAPI?.getExamMode?.().then((on: boolean) => setExamMode(on === true));
             } catch { /* non-fatal */ }
+        });
+
+        const cleanupProxy = window.electronAPI?.onProxyHealth?.((data: { healthy: boolean }) => {
+            if (!data.healthy) setExamError('Stealth proxy unreachable');
+            else setExamError((prev: string) => prev === 'Stealth proxy unreachable' ? '' : prev);
+        });
+        const cleanupExamErr = window.electronAPI?.onExamError?.((data: { message: string }) => {
+            setExamError(data.message);
         });
 
         return () => {
             window.removeEventListener('focus', handleFocus);
             unsubscribeShown?.();
+            cleanupProxy?.();
+            cleanupExamErr?.();
         };
     }, []);
 
@@ -199,6 +232,7 @@ const SettingsPopup = () => {
                 setIsUndetectable(state);
             });
         }
+        window.electronAPI?.getExamMode?.().then((on: boolean) => setExamMode(on === true));
     }, []);
 
     // One-way listener: receive state changes from main process, never echo back
@@ -210,6 +244,14 @@ const SettingsPopup = () => {
             });
             return () => unsubscribe();
         }
+    }, []);
+
+    useEffect(() => {
+        const unsubscribe = window.electronAPI?.onExamModeChanged?.((on: boolean) => {
+            setExamMode(on === true);
+            try { localStorage.setItem('natively_exam_mode', String(on === true)); } catch {}
+        });
+        return () => unsubscribe?.();
     }, []);
 
     useEffect(() => {
@@ -422,6 +464,72 @@ const SettingsPopup = () => {
             >
                 <div className="relative z-[1] flex flex-col">
                     {renderToggleRow({
+                        key: 'exam-mode',
+                        icon: <Shield className={iconClass} />,
+                        label: 'Exam Mode',
+                        checked: examMode,
+                        disabled: examLoading,
+                        onToggle: () => {
+                            if (examLoading) return;
+                            setExamLoading(true);
+                            (async () => {
+                                if (!examMode) {
+                                    void (async () => {
+                                        try {
+                                            const preflight = await window.electronAPI?.examPreflightCheck();
+                                            if (preflight) {
+                                                setPreflightResults(preflight.checks);
+                                                setTimeout(() => setPreflightResults(null), 10_000);
+                                            }
+                                        } catch { /* preflight unavailable */ }
+                                    })();
+                                }
+                                void applyExamModeToggle(!examMode, {
+                                setUndetectable: setIsUndetectable,
+                                setFastResponse: setUseGroqFastText,
+                                setExamMode,
+                                onRejection: (reason) => {
+                                    if (reason === 'stealth-proxy-missing') {
+                                        setExamError('Configure a stealth proxy URL first');
+                                    } else if (reason === 'settings-write-failed') {
+                                        setExamError('Failed to save exam mode setting');
+                                    } else {
+                                        setExamError('Exam mode activation failed');
+                                    }
+                                    setTimeout(() => setExamError(''), 5000);
+                                },
+                            }).finally(() => setExamLoading(false));
+                            })();
+                        },
+                        onClassName: accentTrackClass,
+                    })}
+                    {examError && <div className="flex items-center gap-2 px-4 mt-1"><p className="text-xs text-red-500">{examError}</p><button className="text-xs text-blue-500 hover:text-blue-400" onClick={async () => { await window.electronAPI?.clearPanic(); setExamError(''); }}>Clear</button></div>}
+                    {examMode && (
+                        <div className="px-4 py-1.5 text-xs text-text-secondary">
+                            {stealthProxy ? `Proxy: ${stealthProxy}` : 'No stealth proxy — configure in Settings'}
+                        </div>
+                    )}
+                    {examMode && (
+                        <div className="px-4 py-1 text-xs text-text-tertiary">
+                            Panic: {getModifierSymbol('cmd')}+Shift+F12
+                        </div>
+                    )}
+                    {examMode && deliveryMode && (
+                        <div className="px-4 py-1 text-xs text-text-secondary">
+                            Delivery: {deliveryMode === 'phone-and-clipboard' ? 'Phone + Clipboard' :
+                                deliveryMode === 'clipboard-only' ? 'Clipboard only' :
+                                    deliveryMode === 'phone-only' ? 'Phone only' : deliveryMode}
+                        </div>
+                    )}
+                    {preflightResults && (
+                        <div className="px-4 py-1 text-xs space-y-0.5">
+                            {preflightResults.map((c, i) => (
+                                <div key={i} className={c.ok ? 'text-green-500' : 'text-yellow-500'}>{c.ok ? '✓' : '⚠'} {c.name}</div>
+                            ))}
+                        </div>
+                    )}
+
+                    {renderToggleRow({
                         key: 'undetectable',
                         // The ghost the launcher and Settings show: an outline
                         // while Detectable, filled with cut-out eyes while
@@ -433,9 +541,14 @@ const SettingsPopup = () => {
                         checked: isUndetectable,
                         onToggle: () => {
                             const newState = !isUndetectable;
-                            setIsUndetectable(newState);
-                            localStorage.setItem('natively_undetectable', String(newState));
-                            window.electronAPI?.setUndetectable(newState);
+                            void (async () => {
+                                const result: any = await window.electronAPI?.setUndetectable(newState).catch(() => undefined);
+                                const finalState = typeof result === 'object' && result !== null && 'state' in result
+                                    ? !!result.state
+                                    : newState;
+                                setIsUndetectable(finalState);
+                                localStorage.setItem('natively_undetectable', String(finalState));
+                            })();
                         },
                         onClassName: isDarkBg
                             ? 'bg-white shadow-[0_2px_8px_rgba(255,255,255,0.2)]'

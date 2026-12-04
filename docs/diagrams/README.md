@@ -1,7 +1,7 @@
 # Diagrams and charts
 
 When a turn asks for a system design, a diagram, a data model, a chart or a
-calculation that is clearer drawn, Natively answers with a short explanation
+calculation that is clearer drawn, Vexl answers with a short explanation
 and one visual block **in the same generation**, and draws that block as a card
 as soon as its closing fence arrives — while the rest of the answer is still
 streaming.

@@ -24,6 +24,7 @@
 //     production wiring uses LLMHelper-backed adapters.
 
 import { app } from 'electron';
+import { secureWipeFile } from '../secureWipe';
 import { validateImagePath } from '../../utils/curlUtils';
 import { hashImageFileAsync } from './ScreenshotDescriptionStore';
 import {
@@ -236,6 +237,22 @@ export class ScreenUnderstandingService {
   }
 
   async understand(request: ScreenUnderstandingRequest): Promise<ScreenUnderstandingResult> {
+    // A screenshot WE capture (captureIfMissing) is recorded in `captured` and
+    // securely wiped on every return path (try/finally). We never wipe a
+    // caller-supplied imagePath(s). The throwaway ScreenshotHelper used to
+    // capture is discarded, so nothing else can wipe it; previously these
+    // captures leaked as residual screen data in userData/screenshots.
+    // Verified: no consumer reads `result.imagePaths` to re-load pixels;
+    // `screenTranscription` re-reads only the imagePaths IT passed in.
+    const captured: string[] = [];
+    try {
+      return await this.understandImpl(request, captured);
+    } finally {
+      await Promise.all(captured.map((p) => secureWipeFile(p))); // never throws
+    }
+  }
+
+  private async understandImpl(request: ScreenUnderstandingRequest, captured: string[]): Promise<ScreenUnderstandingResult> {
     const started = Date.now();
     const warnings: string[] = [];
     const mode: ScreenUnderstandingMode = (request.screenUnderstandingMode || 'vision_first') as ScreenUnderstandingMode;
@@ -258,7 +275,9 @@ export class ScreenUnderstandingService {
     let imagePaths = request.imagePaths || (request.imagePath ? [request.imagePath] : []);
     if (request.captureIfMissing && imagePaths.length === 0) {
       try {
-        imagePaths = [await this.captureScreenshot()];
+        const shot = await this.captureScreenshot();
+        captured.push(shot); // securely wiped in understand()'s finally
+        imagePaths = [shot];
       } catch (err: any) {
         warnings.push(`Screenshot capture failed: ${err?.message || 'unknown error'}`);
         return this.buildUnavailable({

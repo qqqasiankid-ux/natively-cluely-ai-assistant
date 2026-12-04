@@ -24,6 +24,7 @@ import { helper, isolateSingletons, userData, dist, require, CRED_SLOT, setScope
 
 const { transcribeScreenForMemory, getBackupScreenRead, getTranscriptionByNames } = require(dist('services/screen/screenTranscription.js'));
 const { getScreenshotDescription, hashImageSet } = require(dist('services/screen/ScreenshotDescriptionStore.js'));
+const { readImageBytesSync } = require(dist('services/screen/volatileImages.js'));
 const { SCREEN_BEING_READ, SCREEN_NOT_TRANSCRIBED } = require(dist('services/screen/screenDescription.js'));
 const { STRUCTURED_EXTRACTION_SYSTEM_PROMPT } = require(dist('services/screen/visionPrompts.js'));
 const { getConversationState, clearConversationState } = require(dist('context-intelligence/question/conversation-state-store.js'));
@@ -42,8 +43,10 @@ let n = 0;
 const runId = `${process.pid}${Date.now() % 100000}`;
 // The service's own cache matches images by a PERCEPTUAL hash, so images that
 // differ in one glyph look alike to it: each one is also a different width.
+const shotDir = path.join(userData, 'screenshots');
+fs.mkdirSync(shotDir, { recursive: true });
 const shot = () => {
-  const p = path.join(userData, `memory-surface-${process.pid}-${++n}.png`);
+  const p = path.join(shotDir, `memory-surface-${process.pid}-${++n}.png`);
   fs.writeFileSync(p, renderDigitsPng(`${'1'.repeat(n)}${runId}`));
   return p;
 };
@@ -83,7 +86,8 @@ let sent = [];
 h.runVisionRequest = async (_id, _userPrompt, systemPrompt, imagePath) => {
   const kind = systemPrompt === STRUCTURED_EXTRACTION_SYSTEM_PROMPT ? 'transcribe' : 'describe';
   asked.push(kind);
-  try { sent.push(crypto.createHash('sha256').update(fs.readFileSync(imagePath)).digest('hex')); } catch { sent.push(null); }
+  // The optimizer's output is held in memory (volatileImages.ts), not on disk: read it from the store.
+  try { sent.push(crypto.createHash('sha256').update(readImageBytesSync(imagePath)).digest('hex')); } catch { sent.push(null); }
   if (kind === 'transcribe' && transcribeDelayMs) await new Promise((r) => setTimeout(r, transcribeDelayMs));
   const reply = replies[kind];
   if (reply === undefined) throw FAIL();
@@ -112,7 +116,7 @@ const backupTried = () => logged.some((a) => /backup read/.test(String(a[0])));
 async function lookAlikePair() {
   const { ImageHashService } = require(dist('services/screen/ImageHashService.js'));
   const hashes = new ImageHashService();
-  const make = (digits) => { const p = path.join(userData, `lookalike-${process.pid}-${++n}.png`); fs.writeFileSync(p, renderDigitsPng(digits)); return p; };
+  const make = (digits) => { const p = path.join(shotDir, `lookalike-${process.pid}-${++n}.png`); fs.writeFileSync(p, renderDigitsPng(digits)); return p; };
   for (let i = 0; i < 10; i++) {
     const base = `${runId}${n}${i}`.repeat(30).slice(0, 170);
     const x = make(`${base}1`); const y = make(`${base}7`);
@@ -130,8 +134,8 @@ describe('the backup read after a failed transcription', () => {
     assert.deepEqual(reads(), ['transcribe']);
     assert.equal(backupTried(), false);
     const stored = getScreenshotDescription(hashImageSet([p]));
-    // The store is SQLite; under plain Node its native module may not load, and then nothing is stored at all.
-    if (stored) assert.match(stored.description, /E4012/);
+    // The store is in memory only (ScreenshotDescriptionStore.ts).
+    assert.match(stored.description, /E4012/);
   });
 
   test('transcription fails: the short read is recorded, and NOT stored as a transcription', async () => {

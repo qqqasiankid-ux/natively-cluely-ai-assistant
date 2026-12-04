@@ -170,6 +170,9 @@ export class NativelyProSTT extends EventEmitter {
     // "still trying to reconnect" UI signal so the user knows the issue is
     // network/server side, not their app.
     private readonly RECONNECT_WARN_AFTER = 5;
+    // Bounded retry: a persistent outage must not reconnect forever. A later
+    // explicit start() resets reconnectAttempts.
+    private readonly MAX_RECONNECT_ATTEMPTS = 12;
     private readonly DNS_RETRY_MS     = 10_000;  // fixed delay for ENOTFOUND — don't burn backoff on DNS blips
     private isDnsFailure = false;  // true when last error was a DNS resolution failure
     private reconnectTimer: NodeJS.Timeout | null = null;
@@ -929,13 +932,24 @@ export class NativelyProSTT extends EventEmitter {
         // Connection dropped before stability window — cancel the backoff reset
         if (this.stabilityTimer) { clearTimeout(this.stabilityTimer); this.stabilityTimer = null; }
 
+        // Bounded retry. Even DNS retries count toward the cap; after the cap,
+        // emit terminal and do not schedule another reconnect. No infinite loop.
+        if (this.reconnectAttempts >= this.MAX_RECONNECT_ATTEMPTS) {
+            if (this.reconnectTimer) { clearTimeout(this.reconnectTimer); this.reconnectTimer = null; }
+            this.isConnecting = false;
+            this.isConnected = false;
+            const err = Object.assign(new Error(`NativelyProSTT reconnect failed after ${this.MAX_RECONNECT_ATTEMPTS} attempts`), { terminal: true });
+            console.error(`[NativelyProSTT:${this.channel}] ${err.message}`);
+            this.emit('error', err);
+            return;
+        }
+
         // DNS failures (ENOTFOUND / EAI_AGAIN) are transient network blips — the hostname
-        // is valid and the server is healthy. Don't consume the exponential backoff counter;
-        // just wait a fixed DNS_RETRY_MS and retry. This keeps retrying indefinitely while
-        // isActive is true, which is safe since the user explicitly started the session.
+        // is valid and the server is healthy. Use a fixed delay; retry count is still bounded.
         if (this.isDnsFailure) {
             this.isDnsFailure = false;  // clear so the next non-DNS error uses normal backoff
-            console.warn(`[NativelyProSTT] DNS retry in ${this.DNS_RETRY_MS / 1000}s...`);
+            this.reconnectAttempts++;
+            console.warn(`[NativelyProSTT] DNS retry in ${this.DNS_RETRY_MS / 1000}s (attempt ${this.reconnectAttempts})...`);
             this.reconnectTimer = setTimeout(() => {
                 this.reconnectTimer = null;
                 if (this.isActive) this.connect();
@@ -943,11 +957,7 @@ export class NativelyProSTT extends EventEmitter {
             return;
         }
 
-        // Capped exponential backoff with jitter. Streaming STT is meeting-critical;
-        // giving up after N attempts strands the user with no transcript. Better to
-        // keep retrying indefinitely at MAX_BACKOFF_MS — by then the cause is
-        // network or server, both of which heal eventually, and the user can read
-        // the "reconnecting" banner if the wait is unacceptable.
+        // Capped exponential backoff with jitter. No infinite retry; a later explicit start() resets.
         const exp = this.RECONNECT_BASE_MS * Math.pow(2, Math.min(this.reconnectAttempts, 6));
         const capped = Math.min(this.MAX_BACKOFF_MS, exp);
         // ±20% jitter so concurrent reconnects don't thunder-herd the server.

@@ -12,6 +12,7 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
+import fs from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -166,11 +167,12 @@ describe('selectPromptTier — prompt sizing', () => {
   });
 });
 
-describe('Ollama output cap — UNCAPPED for all models (env-var escape hatch only)', () => {
+describe('Ollama output cap — one generous default for all models (8,192; env-var override)', () => {
   // The previous 180-token num_predict cap (sub-7B → 800 → was the user-reported
-  // truncation cause) is now fully removed. streamWithOllama sends num_predict:
-  // undefined → field is omitted → Ollama uses its server-side default (unlimited
-  // in 0.5.0+) → model runs until EOS. Bounded by the live-deadline harness:
+  // truncation cause) stays removed. streamWithOllama sends ONE ceiling for every
+  // model, OLLAMA_DEFAULT_NUM_PREDICT = 8,192 (≈13x the largest real answer, so no
+  // truncation), because "unlimited" let a looping local model run until the
+  // 120 s abort. Also bounded by the live-deadline harness:
   // 30s first-useful cap (LIVE_LOCAL_FIRST_USEFUL_TIMEOUT_MS), 8s inter-token
   // stall guard, and 120s hard fetch ceiling.
 
@@ -189,7 +191,7 @@ describe('Ollama output cap — UNCAPPED for all models (env-var escape hatch on
       STALL: 8000,                    // LIVE_INTER_TOKEN_STALL_MS
     };
     // All timeouts are in MILLISECONDS. A num_predict value would be in TOKENS.
-    // The contract is: timeouts gate the stream; num_predict is uncapped by default.
+    // The contract is: timeouts gate the stream; num_predict has one generous ceiling.
     for (const [name, value] of Object.entries(constants)) {
       assert.ok(value > 1000, `${name}=${value}ms is a sensible time-based gate`);
     }
@@ -204,6 +206,10 @@ describe('Ollama output cap — UNCAPPED for all models (env-var escape hatch on
     try {
       delete process.env.OLLAMA_MAX_OUTPUT_TOKENS;
       assert.equal(process.env.OLLAMA_MAX_OUTPUT_TOKENS, undefined);
+      // Source pin: unset -> the 8,192 default (never undefined / unlimited); set -> the number.
+      const src = fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../LLMHelper.ts'), 'utf8');
+      assert.match(src, /const OLLAMA_DEFAULT_NUM_PREDICT = 8192/);
+      assert.match(src, /num_predict: process\.env\.OLLAMA_MAX_OUTPUT_TOKENS\s*\?\s*Number\(process\.env\.OLLAMA_MAX_OUTPUT_TOKENS\)\s*:\s*OLLAMA_DEFAULT_NUM_PREDICT/);
       process.env.OLLAMA_MAX_OUTPUT_TOKENS = '4096';
       assert.equal(Number(process.env.OLLAMA_MAX_OUTPUT_TOKENS), 4096);
     } finally {

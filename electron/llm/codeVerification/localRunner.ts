@@ -277,7 +277,7 @@ export const runCase = async (
   await acquire();
   let tmpDir = '';
   try {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'natively-verify-'));
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'app-verify-'));
     const scriptPath = path.join(tmpDir, `main.${driver.ext}`);
     fs.writeFileSync(scriptPath, driver.source, { encoding: 'utf8' });
 
@@ -422,7 +422,7 @@ const runCppCase = async (code: string, entry: string, tc: TestCase): Promise<Ru
   await acquire();
   let tmpDir = '';
   try {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'natively-verify-'));
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'app-verify-'));
     const srcPath = path.join(tmpDir, 'main.cpp');
     const binPath = path.join(tmpDir, 'a.out');
     fs.writeFileSync(srcPath, program, { encoding: 'utf8' });
@@ -469,7 +469,7 @@ const runJavaCase = async (code: string, entry: string, tc: TestCase): Promise<R
   await acquire();
   let tmpDir = '';
   try {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'natively-verify-'));
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'app-verify-'));
     const srcPath = path.join(tmpDir, 'Main.java');
     fs.writeFileSync(srcPath, program, { encoding: 'utf8' });
 
@@ -524,7 +524,7 @@ export const runSqlCase = async (query: string, spec: SqlSpec): Promise<RunResul
   await acquire();
   let tmpDir = '';
   try {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'natively-verify-'));
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'app-verify-'));
     const scriptPath = path.join(tmpDir, 'script.sql');
     fs.writeFileSync(scriptPath, script, { encoding: 'utf8' });
 
@@ -565,7 +565,7 @@ export const runSqlCase = async (query: string, spec: SqlSpec): Promise<RunResul
 // build on a slow Windows machine; verification is in the background, and a
 // build timeout is unverifiable, never "the code is wrong".
 const GO_BUILD_TIMEOUT_MS = 60000;
-const goBuildEnv = (): NodeJS.ProcessEnv => ({ GOCACHE: path.join(os.tmpdir(), 'natively-verify-gocache') });
+const goBuildEnv = (): NodeJS.ProcessEnv => ({ GOCACHE: path.join(os.tmpdir(), 'app-verify-gocache') });
 
 /** Run ONE Go case: build main.go → run the binary. Never throws. */
 const runGoCase = async (code: string, entry: string, tc: TestCase): Promise<RunResult> => {
@@ -575,7 +575,7 @@ const runGoCase = async (code: string, entry: string, tc: TestCase): Promise<Run
   await acquire();
   let tmpDir = '';
   try {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'natively-verify-'));
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'app-verify-'));
     const srcPath = path.join(tmpDir, 'main.go');
     const binPath = path.join(tmpDir, isWin ? 'main.exe' : 'main');
     fs.writeFileSync(srcPath, program, { encoding: 'utf8' });

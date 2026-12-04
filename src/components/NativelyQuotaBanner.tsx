@@ -11,6 +11,7 @@ import '../ui-components/LiquidGlassButton.css';
 import { CHECKOUT_URLS } from '../config/urls';
 import { endedPackFromRefusal, isPackPlan, packMeetingBucket } from '../lib/apiPlans.mjs';
 import { useCornerSlot } from '../hooks/useCornerSlot';
+import { brandOrNeutral } from '../lib/brandLabel.ts';
 
 interface NearLimitBucket {
     label: string;
@@ -67,7 +68,7 @@ export const NativelyQuotaBanner: React.FC = () => {
             if (cancelled) return;
 
             try {
-                const result = await window.electronAPI?.getNativelyUsage?.();
+                const result = await window.electronAPI?.getUsage?.();
                 console.log('[NativelyQuotaBanner] usage:', JSON.stringify(result));
 
                 if (cancelled) return;
@@ -182,7 +183,7 @@ export const NativelyQuotaBanner: React.FC = () => {
             <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                     <AlertTriangle size={14} className={`${amber} shrink-0`} strokeWidth={2} />
-                    <span className="text-[13px] font-semibold text-text-primary">{packEnded ? 'Your pack has ended' : 'Natively quota almost full'}</span>
+                    <span className="text-[13px] font-semibold text-text-primary">{packEnded ? 'Your pack has ended' : brandOrNeutral('Natively') + ' quota almost full'}</span>
                 </div>
                 <button
                     onClick={() => setVisible(false)}

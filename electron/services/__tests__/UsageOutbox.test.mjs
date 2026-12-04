@@ -118,7 +118,7 @@ describe('usage outbox (v27)', { skip: HAVE_BUILD ? false : 'run `npm run build:
     assert.equal(batch[0].event_id, 'e-1');
     assert.deepEqual(batch[0].payload.event_type, 'feature_completed');
     // The file itself, not just the handle — this is the durability claim.
-    assert.ok(fs.existsSync(path.join(tmpDir, 'natively.db')));
+    assert.ok(fs.existsSync(path.join(tmpDir, 'app.db')));
   });
 
   test('enqueuing the same event twice is a no-op', () => {

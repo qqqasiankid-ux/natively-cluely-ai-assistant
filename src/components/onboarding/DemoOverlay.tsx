@@ -30,6 +30,7 @@ import { OVERLAY_DEFAULT_COLLAPSED_WIDTH } from '../../lib/overlayCustomSize.mjs
 import { useT } from '../../i18n';
 import { fmt, useWordSplitter } from './i18nText';
 import sharedScreen from '../../assets/welcome/shared-screen.jpg';
+import { brandOrNeutral, neutralizeBrandText } from '../../lib/brandLabel.ts';
 
 // A user line reads WHAT_TO_SAY, or WHAT_TO_SAY_SHOT once screenshots ride along;
 // an answer is ANSWERS[k]. Both are put into words at render, so they follow the language.
@@ -48,7 +49,7 @@ const DEMO_CHAT_HEIGHT = 216;
 const CHAT_TOP_FADE = 'linear-gradient(to bottom, transparent 0, #000 18px)';
 // The managed route, as the real overlay names it (NativelyInterface). A demo shows
 // the product's own name, not whatever model this install happens to have picked.
-const DEMO_MODEL_LABEL = 'Natively API';
+const DEMO_MODEL_LABEL = brandOrNeutral('Natively API', 'Managed API');
 
 const WHAT_TO_SAY = 'What should I say?';
 const WHAT_TO_SAY_SHOT = 'What should I say about this?';
@@ -281,7 +282,7 @@ export const DemoOverlay: React.FC<Props> = ({ isLight, hidden, answerKey, shotK
             <div className="flex items-center gap-1.5">
               {/* Exactly the real toolbar: the model selector (h-7, 9px radius), then bare icons. */}
               <span className="flex items-center gap-1 pl-3 pr-1.5 h-7 border rounded-[9px] text-xs font-medium text-left shrink-0 overlay-control-surface overlay-text-interactive" style={{ ...appearance.controlStyle, width: MODEL_SELECTOR_WIDTH }}>
-                <ModelSelectorLabel>{DEMO_MODEL_LABEL}</ModelSelectorLabel><ChevronDown size={12} className="shrink-0" />
+                <ModelSelectorLabel>{neutralizeBrandText(DEMO_MODEL_LABEL)}</ModelSelectorLabel><ChevronDown size={12} className="shrink-0" />
               </span>
               <span className="w-7 h-7 rounded-[9px] flex items-center justify-center overlay-bare-icon"><SlidersHorizontal className="w-3.5 h-3.5" /></span>
               <span className="w-7 h-7 rounded-[9px] flex items-center justify-center overlay-bare-icon"><MousePointer2 className="w-3.5 h-3.5" strokeDasharray="3 2.2" /></span>

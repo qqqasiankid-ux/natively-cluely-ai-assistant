@@ -63,11 +63,11 @@ test('carry line', () => {
 
 test('the Plans tab uses the helper and the bridge exists', () => {
   const panel = read('src/components/settings/NativelyApiSettings.tsx');
-  assert.match(panel, /getNativelyUpgradeLink\(family\)/);
+  assert.match(panel, /getUpgradeLink\(family\)/);
   assert.match(panel, /withUpgradeLink\(url, link\)/);
   assert.match(panel, /planChangeNote\(usageData, 'packs'\)/);
-  assert.match(read('electron/preload.ts'), /getNativelyUpgradeLink: \(family\?: 'pack' \| 'plan'\) => ipcRenderer\.invoke\('get-natively-upgrade-link', family\)/);
-  assert.match(read('electron/ipcHandlers.ts'), /safeHandle\('get-natively-upgrade-link'/);
+  assert.match(read('electron/preload.ts'), /getUpgradeLink: \(family\?: 'pack' \| 'plan'\) => ipcRenderer\.invoke\('get-app-upgrade-link', family\)/);
+  assert.match(read('electron/ipcHandlers.ts'), /safeHandle\('get-app-upgrade-link'/);
 });
 
 test('a yearly key is offered no other plan; checkout clicks are guarded while the link is signed', () => {
@@ -107,8 +107,8 @@ test('yearly policy (2026-11-17): a yearly key moves UP a yearly tier in place o
   const panel = read('src/components/settings/NativelyApiSettings.tsx');
   assert.match(panel, /canUpgradeYearlyTo\(usageData, plan\.planKey, billingCycle\)/);
   assert.match(panel, /api\(planId, confirming \? yearlyUp!\.amount : undefined\)/, 'the second press pays exactly the previewed amount');
-  assert.match(read('electron/preload.ts'), /nativelyYearlyUpgrade: \(plan: string, expectedAmount\?: number\) => ipcRenderer\.invoke\('natively-yearly-upgrade', plan, expectedAmount\)/);
-  assert.match(read('electron/ipcHandlers.ts'), /safeHandle\('natively-yearly-upgrade'[\s\S]{0,600}getMainNativelyApiKey\(\)/);
+  assert.match(read('electron/preload.ts'), /yearlyUpgrade: \(plan: string, expectedAmount\?: number\) => ipcRenderer\.invoke\('app-yearly-upgrade', plan, expectedAmount\)/);
+  assert.match(read('electron/ipcHandlers.ts'), /safeHandle\('app-yearly-upgrade'[\s\S]{0,600}getMainNativelyApiKey\(\)/);
 });
 
 test('Evin 11-18: on a plan, the pack card says the pack is used first', () => {

@@ -33,6 +33,10 @@ test('the chat renderer escapes dollar amounts before remark-math sees them', ()
     assert.match(src, /\{normalizeFinalizedMarkdownMath\(chunk\)\}/);
 });
 
+test('external chat links open outside the window', () => {
+    assert.match(src, /target: '_blank', rel: 'noopener noreferrer'/);
+});
+
 test('two amounts in one answer stay text', () => {
     const answer = 'Tomasz wants a base of $175,000. He is currently at $160,000 and has another offer.';
     assert.ok(mathNodes(answer) > 0, 'unescaped, remark-math pairs the amounts (the bug)');

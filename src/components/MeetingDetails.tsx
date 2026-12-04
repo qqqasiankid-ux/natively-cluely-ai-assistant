@@ -50,7 +50,7 @@ import { copyText } from '../lib/copyText';
 import { resumeSpot } from '../../electron/services/meeting/meetingResume';
 import { resumeSavedMeeting } from '../lib/startMeetingRequest';
 import { joinSpeakers, mergeOffers, renameSpeaker, speakerChips, type SpeakerChip } from '../lib/speakerMerge';
-import { MarkdownImage } from './MarkdownImage';
+import { brandOrNeutral } from '../lib/brandLabel.ts';
 
 registerPrismLanguages();
 
@@ -330,7 +330,6 @@ const makeTableComponents = (tableClass: string) => ({
 
 // Shared markdown renderer config — used by both CodingAnswerBlock and plain answers.
 const mdComponents = {
-    img: MarkdownImage,
     h1: ({ node, ...props }: any) => <p className="text-[15px] text-text-secondary font-semibold leading-relaxed mb-2" {...props} />,
     h2: ({ node, ...props }: any) => <p className="text-[15px] text-text-secondary font-semibold leading-relaxed mb-2" {...props} />,
     h3: ({ node, ...props }: any) => <p className="text-[14px] text-text-secondary font-semibold leading-relaxed mb-1.5" {...props} />,
@@ -360,11 +359,7 @@ const mdComponents = {
 // The thesis line inside CodingAnswerBlock: the wrapping <p> already styles it, so
 // the markdown paragraph collapses to a fragment; bold reads brighter than the
 // surrounding text-primary body the way it does everywhere else.
-// The user's notes have no other overrides; only remote images are refused.
-const NOTES_MD_COMPONENTS = { img: MarkdownImage };
-
 const THESIS_MD_COMPONENTS = {
-    img: MarkdownImage,
     p: ({ children }: any) => <>{children}</>,
     strong: mdComponents.strong,
     code: mdComponents.code,
@@ -975,7 +970,7 @@ const NotesActions: React.FC<{
                             onClick={onRegenerateAsSuggested}
                             disabled={isRegenerating || suggestion.needsPro}
                         >
-                            {suggestion.needsPro ? `${suggestion.name} ${t('notes need Natively Pro')}` : `${t('Regenerate notes as')} ${suggestion.name}`}
+                            {suggestion.needsPro ? `${suggestion.name} ${t('notes need ' + brandOrNeutral('Natively Pro', 'Pro'))}` : `${t('Regenerate notes as')} ${suggestion.name}`}
                         </LiquidGlassButton>
                     </motion.div>
                 )}
@@ -2414,7 +2409,7 @@ const MeetingDetails: React.FC<MeetingDetailsProps> = ({ meeting: initialMeeting
     const resumeProblem = (code?: string): string => (
         code === 'meeting-running' ? t('Stop the meeting that is running first.')
             : code === 'not-found' ? t('This meeting could not be found.')
-                    : code === 'mic-permission-denied' ? t('Natively needs microphone access to record.')
+                    : code === 'mic-permission-denied' ? t(brandOrNeutral('Natively') + ' needs microphone access to record.')
                         : t('Could not resume this meeting.')
     );
     // Overlay meetings resume here; a notepad meeting resumes in the notepad (and
@@ -3334,7 +3329,6 @@ ${meeting.detailedSummary.keyPoints?.map(item => `- ${item}`).join('\n') || 'Non
                                     <ReactMarkdown
                                         remarkPlugins={[remarkGfm]}
                                         components={{
-                                            img: MarkdownImage,
                                             h1: ({ node, children, ...props }) => <h1 className="text-xl font-bold text-text-primary mt-4 mb-2" {...props}>{revealMarkdownChildren(children)}</h1>,
                                             h2: ({ node, children, ...props }) => <h2 className="text-lg font-semibold text-text-primary mt-4 mb-2" {...props}>{revealMarkdownChildren(children)}</h2>,
                                             h3: ({ node, children, ...props }) => <h3 className="text-base font-semibold text-text-primary mt-3 mb-1" {...props}>{revealMarkdownChildren(children)}</h3>,
@@ -3344,7 +3338,7 @@ ${meeting.detailedSummary.keyPoints?.map(item => `- ${item}`).join('\n') || 'Non
                                             li: ({ node, children, ...props }) => <li className="text-sm text-text-secondary" {...props}>{revealMarkdownChildren(children)}</li>,
                                             em: ({ node, children, ...props }) => <em {...props}>{revealMarkdownChildren(children)}</em>,
                                             strong: ({ node, children, ...props }) => <strong className="font-semibold text-text-primary" {...props}>{revealMarkdownChildren(children)}</strong>,
-                                            a: ({ node, children, ...props }) => <a className="text-accent-primary hover:underline" {...props} target="_blank" rel="noopener noreferrer">{revealMarkdownChildren(children)}</a>,
+                                            a: ({ node, children, ...props }) => <a className="text-accent-primary hover:underline" {...props}>{revealMarkdownChildren(children)}</a>,
                                             ...makeTableComponents('text-sm leading-relaxed'),
                                         }}
                                     >
@@ -3433,7 +3427,7 @@ ${meeting.detailedSummary.keyPoints?.map(item => `- ${item}`).join('\n') || 'Non
                                         })()}
                                         {gatedTemplateName && (
                                             <p className="w-full flex flex-wrap items-center gap-x-3 gap-y-1 text-[12.5px] text-text-secondary">
-                                                <span>{`${gatedTemplateName} ${t('notes need Natively Pro')}`}</span>
+                                                <span>{`${gatedTemplateName} ${t('notes need ' + brandOrNeutral('Natively Pro', 'Pro'))}`}</span>
                                                 <button
                                                     type="button"
                                                     onClick={() => { void window.electronAPI?.openSettingsTab?.('plans'); }}
@@ -3868,7 +3862,7 @@ ${meeting.detailedSummary.keyPoints?.map(item => `- ${item}`).join('\n') || 'Non
                                 {hasUserNotes ? (
                                     // The notepad writes markdown (2026-10-20): headings, lists, checkboxes, bold.
                                     <div className="notes-editor notes-editor-read text-text-primary break-words select-text cursor-text">
-                                        <ReactMarkdown remarkPlugins={[remarkGfm]} components={NOTES_MD_COMPONENTS}>{readableNotesMarkdown(meeting.userNotes || '')}</ReactMarkdown>
+                                        <ReactMarkdown remarkPlugins={[remarkGfm]}>{readableNotesMarkdown(meeting.userNotes || '')}</ReactMarkdown>
                                     </div>
                                 ) : (
                                     <p className="text-text-tertiary">{t('No notes were typed in this meeting.')}</p>

@@ -1,7 +1,7 @@
 // Calendar sync talks to Google directly (2026-09-26).
 //
 // The token exchange used to be proxied through natively-api, which since
-// 2026-08-02 requires a paid x-natively-key the desktop never sent, so every
+// 2026-08-02 requires a paid x-app-key the desktop never sent, so every
 // connect ended in "exchange_failed status=401 auth_required" and every
 // refresh silently disconnected. The app now runs the installed-app flow
 // itself: a loopback redirect on 127.0.0.1, PKCE, and the token endpoint.
@@ -339,7 +339,7 @@ test('granular consent: unticking event access fails the connect with a readable
         const { outcome, page } = await connectWithPage(env);
         assert.ok(outcome instanceof Error, 'connected without the one permission sync needs');
         assert.match(outcome.message, /calendar events/i);
-        assert.match(page.body, /Natively needs access to your calendar events/);
+        assert.match(page.body, /Vexl needs access to your calendar events/);
         assert.doesNotMatch(page.body, /Google didn’t accept the sign-in code\. It may have expired\./);
         assert.equal(env.cm.getConnectionStatus().connected, false);
         assert.equal(fs.existsSync(path.join(env.userData, 'calendar_tokens.enc')), false, 'the useless grant is not stored');
@@ -386,10 +386,10 @@ test('token endpoint: with no answer from Google, the callback page words the fa
     try {
         const { outcome, page } = await connectWithPage(env);
         assert.ok(outcome instanceof Error, 'connected with no token');
-        assert.match(page.body, /Natively couldn’t finish signing in\. Check your connection and try again\./);
+        assert.match(page.body, /Vexl couldn’t finish signing in\. Check your connection and try again\./);
         assert.doesNotMatch(page.body, /fetch failed/);
         assert.doesNotMatch(page.body, /sign-in code/, 'a network failure is not an expired code');
-        assert.equal(outcome.message, 'Natively couldn’t finish signing in. Check your connection and try again.', 'Settings says what the page says');
+        assert.equal(outcome.message, 'Vexl couldn’t finish signing in. Check your connection and try again.', 'Settings says what the page says');
         assert.equal(outcome.cause.message, 'fetch failed', 'the real failure stays with the error for the log');
         assert.equal(env.cm.getConnectionStatus().connected, false);
     } finally {

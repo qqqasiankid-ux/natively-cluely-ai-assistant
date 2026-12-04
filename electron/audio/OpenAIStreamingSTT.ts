@@ -70,10 +70,14 @@ const LIVE_SILENCE_CLEAR_SAMPLES = 24_000 * 30;
 
 /** Max consecutive WebSocket failures before advancing to next model / REST */
 const MAX_WS_FAILURES_PER_MODEL = 3;
+/** Bounded reconnect count; a server that accepts then drops cannot loop forever. */
+const MAX_RECONNECT_ATTEMPTS = 12;
 
 /** Exponential backoff reconnect delays */
 const RECONNECT_BASE_MS = 1000;
 const RECONNECT_MAX_MS  = 30_000;
+/** Add up to +25% jitter; never exceed RECONNECT_MAX_MS. */
+const RECONNECT_JITTER_RATIO = 0.25;
 
 /** Keep-alive ping interval (ms) — prevents idle disconnects */
 const KEEPALIVE_INTERVAL_MS = 20_000;
@@ -1108,10 +1112,19 @@ export class OpenAIStreamingSTT extends EventEmitter {
 
     private _scheduleWsReconnect(): void {
         if (!this.shouldReconnect) return;
-        const delay = Math.min(
+        if (this.reconnectAttempts >= MAX_RECONNECT_ATTEMPTS) {
+            // Bounded retry: stop scheduling; do not infinite-loop on a flapping server.
+            this.shouldReconnect = false;
+            if (this.reconnectTimer) { clearTimeout(this.reconnectTimer); this.reconnectTimer = null; }
+            this.emit('error', Object.assign(new Error(`OpenAIStreaming reconnect failed after ${MAX_RECONNECT_ATTEMPTS} attempts`), { terminal: true }));
+            return;
+        }
+        const baseDelay = Math.min(
             RECONNECT_BASE_MS * Math.pow(2, this.reconnectAttempts),
             RECONNECT_MAX_MS,
         );
+        const jitter = Math.floor(Math.random() * (baseDelay * RECONNECT_JITTER_RATIO + 1));
+        const delay = Math.min(baseDelay + jitter, RECONNECT_MAX_MS);
         this.reconnectAttempts++;
         console.log(`[OpenAIStreaming] WS reconnect in ${delay}ms (attempt ${this.reconnectAttempts})`);
         this.reconnectTimer = setTimeout(() => {

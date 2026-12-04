@@ -52,7 +52,7 @@ test('DatabaseManager migration v18 → v19 adds page_count + extracted_page_cou
   );
   assert.match(
     src,
-    /this\.db\.pragma\('user_version = 19'\)/,
+    /this\.db!?\.pragma\('user_version = 19'\)/,
     'user_version must be bumped to 19 after the migration runs',
   );
 });

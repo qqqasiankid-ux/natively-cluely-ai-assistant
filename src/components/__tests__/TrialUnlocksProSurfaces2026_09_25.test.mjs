@@ -164,7 +164,7 @@ describe("the overlay's model chip can name the managed route", () => {
   // fall through to `return m` and render a lowercase "natively".
   test('the chip has a natively branch', () => {
     assert.ok(
-      /m === 'natively'\)\s*return\s*'Natively API'/.test(overlayCode),
+      /m === 'natively'\)\s*return\s*brandOrNeutral\('Natively API', 'Managed API'\)/.test(overlayCode),
       "the chip must name 'natively' — with no branch it renders the raw lowercase id",
     );
   });
@@ -182,7 +182,7 @@ describe("the overlay's model chip can name the managed route", () => {
   test('it matches what the picker and the settings rows already call it', () => {
     const picker = read('../ui/ModelSelector.tsx');
     assert.ok(
-      picker.includes("id: 'natively', name: 'Natively API'"),
+      picker.includes("id: 'natively', name: brandOrNeutral('Natively API', 'Managed API')"),
       'the chip label must stay in step with the model picker',
     );
   });

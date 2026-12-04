@@ -42,6 +42,7 @@
 import fs from 'fs';
 import path from 'path';
 import sharp from 'sharp';
+import { readImageBytes } from './screen/volatileImages';
 import { CodexOAuthService } from './CodexOAuthService';
 import { isChatGptUnsupportedCodexModel } from './CodexModelCatalog';
 import { readCodexCliAuth, type CodexCliAuthState } from './CodexCliAuth';
@@ -511,17 +512,27 @@ export class CodexCliService {
    */
   private static async encodeImageForRequest(imagePath: string): Promise<string | null> {
     try {
-      const compressed = await sharp(imagePath)
-        .resize(1920, 1920, { fit: 'inside', withoutEnlargement: true })
-        .jpeg({ quality: 85 })
-        .toBuffer();
-      return `data:image/jpeg;base64,${compressed.toString('base64')}`;
+      const source = await readImageBytes(imagePath);
+      let compressed: Buffer;
+      try {
+        compressed = await sharp(source)
+          .resize(1920, 1920, { fit: 'inside', withoutEnlargement: true })
+          .jpeg({ quality: 85 })
+          .toBuffer();
+      } finally {
+        source.fill(0); // the frame's private copy is no longer needed
+      }
+      try {
+        return `data:image/jpeg;base64,${compressed.toString('base64')}`;
+      } finally {
+        compressed.fill(0); // don't retain pixel bytes after base64 encoding
+      }
     } catch (compressErr: any) {
       console.warn(`[CodexCliService] Image compression failed, trying raw: ${imagePath}`, compressErr?.message);
     }
 
     try {
-      const raw = await fs.promises.readFile(imagePath);
+      const raw = await readImageBytes(imagePath);
       if (raw.length > RAW_IMAGE_MAX_BYTES) {
         console.warn(`[CodexCliService] Raw image too large to send (${raw.length} bytes), skipping: ${imagePath}`);
         return null;
@@ -537,7 +548,11 @@ export class CodexCliService {
         return null;
       }
       const mimeType = IMAGE_MIME_BY_EXT[path.extname(imagePath).toLowerCase()] || 'image/png';
-      return `data:${mimeType};base64,${raw.toString('base64')}`;
+      try {
+        return `data:${mimeType};base64,${raw.toString('base64')}`;
+      } finally {
+        raw.fill(0); // don't retain pixel bytes after base64 encoding
+      }
     } catch (e: any) {
       // Non-fatal: skip unreadable images (already validated at the IPC
       // layer, so this is a belt-and-suspenders guard for race conditions

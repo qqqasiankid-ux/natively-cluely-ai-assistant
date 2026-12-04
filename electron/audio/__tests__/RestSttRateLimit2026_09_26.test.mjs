@@ -149,4 +149,52 @@ describe('a 429 keeps the audio and waits out retry-after', () => {
     assert.equal(stt.rateLimitRetryTimer, null);
     assert.equal(stt.rateLimitedUntil, 0);
   });
+
+  test('429 without Retry-After uses bounded exponential backoff + jitter', () => {
+    const stt = new RestSTT('groq', 'gsk-test');
+    stt.setSampleRate(16000);
+    stt.start();
+    const realRandom = Math.random;
+    Math.random = () => 0; // deterministic lower bound
+    try {
+      const waits = [];
+      for (let i = 0; i < 3; i++) {
+        stt.rateLimitedUntil = 0;
+        if (stt.rateLimitRetryTimer) { clearTimeout(stt.rateLimitRetryTimer); stt.rateLimitRetryTimer = null; }
+        stt.holdForRateLimit([speech(500)], 16_000, null);
+        waits.push(Math.max(0, stt.rateLimitedUntil - Date.now()));
+        stt.chunks = []; stt.totalBufferedBytes = 0;
+      }
+      assert.ok(waits[0] >= 4_900 && waits[0] <= 5_100, `first wait ${waits[0]}`);
+      assert.ok(waits[1] >= 9_900 && waits[1] <= 10_100, `second wait ${waits[1]}`);
+      assert.ok(waits[2] >= 19_900 && waits[2] <= 20_100, `third wait ${waits[2]}`);
+    } finally {
+      Math.random = realRandom;
+      if (stt.rateLimitRetryTimer) { clearTimeout(stt.rateLimitRetryTimer); stt.rateLimitRetryTimer = null; }
+      stt.stop();
+    }
+  });
+
+  test('persistent 429 is bounded: initial + 3 retries, then terminal stop, no infinite retry', async () => {
+    const server = await startServer((n, res) => tooMany(res, 0));
+    const stt = new RestSTT('groq', 'gsk-test');
+    stt.setSampleRate(16000);
+    const errors = [];
+    stt.on('error', (e) => errors.push(e));
+    stt.start();
+
+    stt.write(speech(1000));
+    stt.notifySpeechEnded();
+    await sleep(200);
+    stt.stop();
+    await server.close();
+
+    assert.equal(server.requests.length, 4, 'one initial request plus exactly 3 bounded retries');
+    assert.equal(stt.rateLimitRetryTimer, null);
+    assert.equal(stt.totalBufferedBytes, 0);
+    assert.equal(stt.hasPendingWork(), false);
+    const terminal = errors.find((e) => e?.terminal === true);
+    assert.ok(terminal, 'a terminal error is emitted when the 429 retry cap is reached');
+    assert.match(terminal.message, /giving up after 3 retries/);
+  });
 });

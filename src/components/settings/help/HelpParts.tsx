@@ -13,6 +13,7 @@ import {
   useSettingsTones,
 } from '../SettingsRow';
 import { copyText } from '../../../lib/copyText';
+import { neutralizeBrandText } from '../../../lib/brandLabel.ts';
 
 // The pieces Setup & Help is written in. Every row is the shared SettingsRow —
 // General, Audio, Sync, Intelligence and About are built from the same one —
@@ -400,7 +401,7 @@ export const HelpClip: React.FC<{
           ref={videoRef}
           key={src}
           src={src}
-          aria-label={label}
+          aria-label={neutralizeBrandText(label)}
           className="block w-full h-full object-cover bg-bg-main"
           // Fades in on its first frame rather than flashing the empty frame black.
           style={{ opacity: ready ? 1 : 0, transition: reduce ? 'none' : 'opacity 250ms ease-out' }}

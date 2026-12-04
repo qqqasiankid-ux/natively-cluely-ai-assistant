@@ -52,7 +52,7 @@ const KNOWN_UNBRIDGED = new Set([
   'show-model-selector', 'hide-model-selector',
   // Window/session controls with no caller.
   'center-and-show-window', 'close-settings-window', 'reset-queues',
-  'invalidate-natively-usage-cache', 'restart-ollama',
+  'invalidate-app-usage-cache', 'restart-ollama',
   // Exercised directly by their own suites rather than the renderer.
   'dev:thinking-budget-bench', 'skills:reap-stages',
   // Non-streaming predecessor of 'gemini-chat-stream', which is the only chat

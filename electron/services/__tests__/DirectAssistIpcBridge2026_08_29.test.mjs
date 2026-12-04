@@ -101,7 +101,9 @@ test('a relay fault is reported as OUR fault, never as the provider returning no
   // ordering violation, or the service ending without a terminal event). They
   // used to send INCOMPLETE_STREAM, which the overlay words as "<provider>
   // returned an empty answer" — blaming a provider for an app bug.
-  const relayFallbacks = streamBlock.match(/error: directAssistError\(\s*'([A-Z_]+)',\s*'([^']+)'/g) || [];
+  // The sentence is wrapped in brandText() (undetectable mode says "The app", not "Natively"), so the
+  // pin reads through that wrapper instead of expecting a bare string literal.
+  const relayFallbacks = streamBlock.match(/error: directAssistError\(\s*'([A-Z_]+)',\s*brandText\('([^']+)'\)/g) || [];
   assert.equal(relayFallbacks.length, 2, 'the two relay fallbacks are where they were');
   for (const fallback of relayFallbacks) {
     assert.match(fallback, /'INTERNAL_ERROR'/);
@@ -273,7 +275,7 @@ test('referenceContext and meetingTranscript are always server-populated, ignori
   // main slices each file before handing it over, so it has to carry the size
   // it sliced FROM — otherwise the TRUNCATED notice understates what is missing.
   assert.match(streamBlock, /totalChars: content\.length/);
-  assert.match(streamBlock, /getFormattedSpeech\?\.\(SPEECH_WINDOW_SECONDS\)/);
+  assert.match(streamBlock, /getFormattedContext\??\.?\(180\)/);
   assert.match(streamBlock, /\n\s*meetingTranscript,\n/);
 });
 

@@ -3,7 +3,7 @@
 //
 // ROOT CAUSE: saving a Natively API key fired up to TWO audio-pipeline rebuilds
 // nearly simultaneously:
-//   1. main-process `set-natively-api-key` handler auto-promotes the STT
+//   1. main-process `set-app-api-key` handler auto-promotes the STT
 //      provider to 'natively' and calls `reconfigureSttProvider()`.
 //   2. the renderer's `handleSave` then ALSO fired `setSttProvider('natively')`,
 //      whose handler calls `reconfigureSttProvider()` a second time.
@@ -164,31 +164,31 @@ describe('Fix #2: renderer no longer double-fires; server compensates the UI ref
     // mentions — the explanatory comment legitimately names the removed calls.
     assert.ok(
       !/electronAPI\s*\?\.\s*setSttProvider/.test(handleSaveBody),
-      'BUG: handleSave fires electronAPI.setSttProvider again after set-natively-api-key. The main ' +
+      'BUG: handleSave fires electronAPI.setSttProvider again after set-app-api-key. The main ' +
         'process already promotes + reconfigures STT server-side; the redundant call races a SECOND ' +
         'audio-pipeline rebuild — the crash/hang this whole fix removes.',
     );
     assert.ok(
       !/electronAPI\s*\?\.\s*setDefaultModel/.test(handleSaveBody),
-      'BUG: handleSave fires electronAPI.setDefaultModel again after set-natively-api-key. The main ' +
+      'BUG: handleSave fires electronAPI.setDefaultModel again after set-app-api-key. The main ' +
         'process already syncs the default model server-side; the redundant call is unnecessary work.',
     );
   });
 
-  it("set-natively-api-key broadcasts 'credentials-changed' so the SettingsOverlay STT dropdown refreshes", () => {
+  it("set-app-api-key broadcasts 'credentials-changed' so the SettingsOverlay STT dropdown refreshes", () => {
     // The SettingsOverlay STT dropdown re-reads credentials ONLY on the
     // 'credentials-changed' event. Removing the renderer's setSttProvider call
     // (above) deleted the transitive source of that event for this flow, so the
     // handler must now emit it directly — otherwise the dropdown shows a stale
     // provider after a key save/clear.
-    const start = ipcSrc.indexOf("safeHandle('set-natively-api-key'");
-    assert.ok(start >= 0, 'set-natively-api-key handler must exist');
-    // Anchored on whatever handler follows set-natively-api-key, so the slice
+    const start = ipcSrc.indexOf("safeHandle('set-app-api-key'");
+    assert.ok(start >= 0, 'set-app-api-key handler must exist');
+    // Anchored on whatever handler follows set-app-api-key, so the slice
     // is that handler and nothing else. It was 'get-natively-pricing' until
     // that handler was deleted (its /v1/pricing route never existed); an
     // indexOf that misses falls back to a 4000-char window, which would have
     // kept these assertions green while silently testing a different region.
-    const end = ipcSrc.indexOf("safeHandle('get-natively-plans'", start);
+    const end = ipcSrc.indexOf("safeHandle('get-app-plans'", start);
     const handlerBody = ipcSrc.slice(start, end > start ? end : start + 4000);
     // Accept either the direct call or the shared broadcastCredentialsChanged()
     // helper it was later refactored into — assert the helper itself really
@@ -208,7 +208,7 @@ describe('Fix #2: renderer no longer double-fires; server compensates the UI ref
       assert.match(
         handlerBody,
         /send\(\s*['"]credentials-changed['"]\s*\)/,
-        "BUG: set-natively-api-key no longer broadcasts 'credentials-changed'. The Settings STT " +
+        "BUG: set-app-api-key no longer broadcasts 'credentials-changed'. The Settings STT " +
           'dropdown will show a stale provider after the Natively key is saved or cleared.',
       );
     }
@@ -217,14 +217,14 @@ describe('Fix #2: renderer no longer double-fires; server compensates the UI ref
 
 describe('Fix #3: Pro license activation stays awaited inline (no detached billing race)', () => {
   it('activateWithApiKey is awaited inline, not detached in a fire-and-forget IIFE', () => {
-    const start = ipcSrc.indexOf("safeHandle('set-natively-api-key'");
-    assert.ok(start >= 0, 'set-natively-api-key handler must exist');
-    // Anchored on whatever handler follows set-natively-api-key, so the slice
+    const start = ipcSrc.indexOf("safeHandle('set-app-api-key'");
+    assert.ok(start >= 0, 'set-app-api-key handler must exist');
+    // Anchored on whatever handler follows set-app-api-key, so the slice
     // is that handler and nothing else. It was 'get-natively-pricing' until
     // that handler was deleted (its /v1/pricing route never existed); an
     // indexOf that misses falls back to a 4000-char window, which would have
     // kept these assertions green while silently testing a different region.
-    const end = ipcSrc.indexOf("safeHandle('get-natively-plans'", start);
+    const end = ipcSrc.indexOf("safeHandle('get-app-plans'", start);
     const handlerBody = ipcSrc.slice(start, end > start ? end : start + 4000);
 
     // The inline await is the backpressure that serializes rapid set→clear:

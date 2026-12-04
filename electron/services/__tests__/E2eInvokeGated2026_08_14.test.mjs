@@ -11,7 +11,7 @@
 // NATIVELY_E2E=1 for the e2e probes).
 //
 // Contract pinned here: the e2eInvoke implementation is exposed only behind
-// the NATIVELY_E2E === '1' gate.
+// NATIVELY_E2E === '1' AND an unpackaged build (process.defaultApp / dev binary).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -26,7 +26,15 @@ test('e2eInvoke is exposed only behind the NATIVELY_E2E gate', () => {
   assert.notEqual(impl, -1, 'e2eInvoke implementation not found');
   const before = preload.slice(Math.max(0, impl - 700), impl);
   assert.ok(
-    /process\.env\.NATIVELY_E2E === '1'/.test(before),
-    'e2eInvoke must sit inside the NATIVELY_E2E conditional spread — an unconditional passthrough reaches every production channel (F-117)'
+    /process\.env\.NATIVELY_E2E === '1' && !isPackaged/.test(before),
+    'e2eInvoke must sit inside the NATIVELY_E2E && !isPackaged spread — an unconditional passthrough reaches every production channel (F-117 / CRITICAL-6)'
   );
+  assert.match(preload, /defaultApp/, 'preload packaged check must use process.defaultApp, not app.isPackaged');
+});
+
+test('packaged builds ignore NATIVELY_E2E handlers and NATIVELY_OPEN_DEVTOOLS', () => {
+  const ipc = fs.readFileSync(path.join(__dirname, '..', '..', 'ipcHandlers.ts'), 'utf8');
+  const win = fs.readFileSync(path.join(__dirname, '..', '..', 'WindowHelper.ts'), 'utf8');
+  assert.match(ipc, /if \(!app\.isPackaged && process\.env\.NATIVELY_E2E === '1'\)/);
+  assert.match(win, /NATIVELY_OPEN_DEVTOOLS === '1' && !app\.isPackaged/);
 });

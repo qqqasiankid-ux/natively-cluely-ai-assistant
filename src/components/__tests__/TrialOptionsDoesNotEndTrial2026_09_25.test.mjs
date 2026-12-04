@@ -84,7 +84,7 @@ describe('the card tells the truth while the trial is running', () => {
 
   test('no "trial ended" copy while minutes remain', () => {
     for (const [dead, live] of [
-      ["'Natively trial ended'", "'Natively free trial'"],
+      ["brandOrNeutral('Natively') + ' trial ended'", "brandOrNeutral('Natively') + ' free trial'"],
       ["'That was the trial.'", "'Your options.'"],
     ]) {
       assert.ok(modal.includes(dead), `the expired copy ${dead} must survive for the expired card`);

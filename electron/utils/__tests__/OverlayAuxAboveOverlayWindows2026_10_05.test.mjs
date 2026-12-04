@@ -2,7 +2,7 @@
 //
 // On Windows the three are separate always-on-top windows of the same band, so
 // which one is in front is decided by whichever was raised last. The overlay
-// is raised again and again on purpose: setAlwaysOnTop(true, 'screen-saver')
+// is raised again and again on purpose: setAlwaysOnTop(true, 'floating')
 // on blur, before every show, and after an interrupted switch, to climb back
 // over a screen-share surface. Nothing raised the pill or the toggle after
 // it, and showInactive() keeps whatever z-order slot a window had while hidden
@@ -92,10 +92,11 @@ test('showing the aux windows raises them, after they are shown', () => {
 test('EVERY re-assert of the overlay level is followed by an aux raise', () => {
   // Enumerated, not listed: a re-assert added later must not be able to skip
   // this. The one at creation is exempt (no aux windows exist yet).
-  const sites = [...helper.matchAll(/(?:this\.overlayWindow|overlay)\.setAlwaysOnTop\(true, 'screen-saver'\)/g)];
+  const sites = [...helper.matchAll(/(?:this\.overlayWindow|overlay)\.setAlwaysOnTop\(true, 'floating'\)/g)];
   const creation = helper.indexOf("this.overlayWindow.loadURL(`${startUrl}?window=overlay`)");
   const live = sites.filter((m) => m.index > creation);
-  assert.equal(sites.length - live.length, 1, 'exactly one re-assert belongs to window creation');
+  // darwin and win32 each set the level once at creation, before the aux windows exist.
+  assert.equal(sites.length - live.length, 2, 'exactly two re-asserts belong to window creation');
   assert.ok(live.length >= 5, `expected the blur, showOverlay, both switchToOverlay and the shield-flush sites, found ${live.length}`);
   for (const site of live) {
     // Same block, or the rest of the block around it (the `if (win32)` wrapper

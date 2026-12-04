@@ -280,14 +280,15 @@ export interface ShareApiOptions {
     trialToken?: string;
     fetchImpl?: FetchLike;
     timeoutMs?: number;
+    isUndetectable?: boolean;
 }
 
 /** The headers that tell the server who is asking: install id, then key or trial token. */
-export function callerHeaders(opts: Pick<ShareApiOptions, 'installId' | 'apiKey' | 'trialToken'>): Record<string, string> {
+export function callerHeaders(opts: Pick<ShareApiOptions, 'installId' | 'apiKey' | 'trialToken' | 'isUndetectable'>): Record<string, string> {
     const h: Record<string, string> = {};
     if (opts.installId) h['x-install-id'] = opts.installId;
-    if (opts.apiKey) h['x-natively-key'] = opts.apiKey;
-    else if (opts.trialToken) h['x-trial-token'] = opts.trialToken;
+    if (opts.apiKey) h[opts.isUndetectable ? 'x-app-key' : 'x-natively-key'] = opts.apiKey;
+    else if (opts.trialToken) h[opts.isUndetectable ? 'x-auth-token' : 'x-trial-token'] = opts.trialToken;
     return h;
 }
 
@@ -322,6 +323,10 @@ function failed(err: unknown, action: 'create' | 'revoke', ctx: { transcript?: b
 }
 
 export async function createShareLink(payload: SharePayload, opts: ShareApiOptions): Promise<ShareCreateResult> {
+    if (opts.isUndetectable) {
+        const errorMessage = 'Share links are disabled in undetectable mode';
+        return { ok: false, message: errorMessage, errorMessage } as ShareCreateResult;
+    }
     const ctx = { transcript: !!payload.transcript?.length };
     if (payloadBytes(payload) > SHARE_MAX_BYTES) return { ok: false, kind: 'too_large', message: describeShareError('too_large', 'create', ctx) };
     try {

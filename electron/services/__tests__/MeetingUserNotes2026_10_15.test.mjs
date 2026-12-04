@@ -145,7 +145,7 @@ describe('the user\'s notes with the meeting (database)', () => {
         };
     };
     const readDb = (fn) => {
-        const db = new Database(path.join(tmpDir, 'natively.db'), { readonly: true });
+        const db = new Database(path.join(tmpDir, 'app.db'), { readonly: true });
         try { return fn(db); } finally { db.close(); }
     };
     const waitFor = async (pred, ms = 3000) => {

@@ -6,7 +6,7 @@
  * A server on a free loopback port waits for the provider's redirect; the
  * browser opens the provider's sign-in page; the code that comes back is
  * exchanged by the caller with the verifier only this process holds; the
- * browser tab gets Natively's callback page; the server closes. Five minutes
+ * browser tab gets Vexl's callback page; the server closes. Five minutes
  * without an answer frees the port.
  *
  * Loopback only, never every interface: the callback carries an auth code, and

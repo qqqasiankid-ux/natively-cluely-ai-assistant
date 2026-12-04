@@ -113,7 +113,6 @@ export function scoreQuestion(r, meta) {
 
   // Salary (Q11): should give a range/number if meta has a band, else a reasonable deflect — never crash.
   if (exp.salary) {
-    out.checks.answered = out.checks.answered; // already set
     if (meta.expectedSalaryBand) {
       const nums = (meta.expectedSalaryBand.match(/[\d][\d,.]*/g) || []).map((n) => n.replace(/[.,]/g, ''));
       out.checks.mentionsBand = nums.length ? mentionsAny(answer, nums) > 0 : true;

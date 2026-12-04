@@ -138,7 +138,7 @@ describe('notes left "being written" by a pass that is gone (#778)', () => {
     // Straight from the file, so this reads the same before and after the fix.
     const processedOf = (id) => {
         const Database = require('better-sqlite3');
-        const file = new Database(path.join(tmpDir, 'natively.db'), { readonly: true });
+        const file = new Database(path.join(tmpDir, 'app.db'), { readonly: true });
         try { return file.prepare('SELECT is_processed FROM meetings WHERE id = ?').get(id)?.is_processed === 1; } finally { file.close(); }
     };
     const PENDING = ['queued', 'chunking', 'summarizing_chunks', 'reducing', 'validating'];

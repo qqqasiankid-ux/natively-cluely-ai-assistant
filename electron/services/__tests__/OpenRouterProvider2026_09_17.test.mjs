@@ -212,11 +212,17 @@ describe('the outbound boundary and the disabled-provider switch reach OpenRoute
   });
 
   test('the client accessor honours the disabled-provider switch', () => {
-    assert.match(
-      llm,
-      /private get openrouterClient\(\): OpenAI \| null \{ return this\.isProviderDisabled\('openrouter'\) \? null : this\._openrouterClient \}/,
-      'switching OpenRouter off in Settings must null the client, like every other provider',
-    );
+    const start = llm.indexOf('private get openrouterClient(): OpenAI | null {');
+    assert.ok(start >= 0, 'the OpenRouter client accessor should exist');
+    const getter = llm.slice(start, llm.indexOf('\n  }', start));
+    assert.match(getter, /if \(this\.isProviderDisabled\('openrouter'\)\) return null/,
+      'switching OpenRouter off in Settings must null the client, like every other provider');
+  });
+
+  test('undetectable mode strips the OpenRouter attribution headers', () => {
+    assert.match(llm, /\.\.\.\(this\.isUndetectable \? \{\} : \{ defaultHeaders: OPENROUTER_ATTRIBUTION_HEADERS \}\)/);
+    assert.match(llm, /openrouterClientStealth !== this\.isUndetectable/,
+      'a live stealth toggle must rebuild the client rather than keep the old headers');
   });
 
   test('the family id is the one the UI writes', () => {

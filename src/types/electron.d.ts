@@ -137,28 +137,6 @@ export interface VisionModelState {
   inconclusive?: boolean
 }
 
-/** GitHub repositories the user added for interview briefs (#781). Mirrors RepoBriefView in electron/services/repoBrief. */
-export interface RepoBriefView {
-  key: string;
-  owner: string;
-  repo: string;
-  url: string;
-  projectName?: string;
-  status: 'queued' | 'building' | 'ready' | 'failed' | 'waiting';
-  stage?: string | null;
-  error?: { code: string; message: string; retryAt?: number } | null;
-  sha?: string;
-  tier?: 'small' | 'medium' | 'huge';
-  generatedAt?: string;
-  functionCount?: number;
-}
-
-export interface RepoBriefsState {
-  repos: RepoBriefView[];
-  suggestions: Array<{ owner: string; repo: string; url: string; projectName?: string }>;
-  max: number;
-}
-
 export interface ElectronAPI {
   updateContentDimensions: (dimensions: {
     width: number
@@ -198,12 +176,6 @@ export interface ElectronAPI {
   onOverlayHoverProbe?: (callback: (point: { x: number; y: number }) => void) => () => void
   dismissOverlayPopovers?: (opts?: { settings?: boolean; model?: boolean }) => Promise<void>
   onToggleExpand: (callback: () => void) => () => void
-  /**
-   * #630: 'shown-after-mirror', the screen stopped mirroring and Natively,
-   * hidden during it, is back; 'shown-while-mirrored', the user showed it on a
-   * mirrored screen.
-   */
-  onMirrorNotice?: (callback: (kind: 'shown-after-mirror' | 'shown-while-mirrored') => void) => () => void
   getRecognitionLanguages: () => Promise<Record<string, any>>
   // Local Whisper model info — used by SettingsOverlay to restrict the
   // Language / Accent selects to what the active local model accepts
@@ -282,6 +254,8 @@ export interface ElectronAPI {
   showOverlay: () => Promise<void>
   hideOverlay: () => Promise<void>
   getMeetingActive: () => Promise<boolean>
+  getRestorableAnswers?: () => Promise<Array<{ kind: 'suggested' | 'manual' | 'refined'; answer: string; question: string; at: number }>>
+  getSessionBudget?: () => Promise<{ capTokens: number; spentTokens: number; remainingTokens: number; exhausted: boolean; refusedCalls: number } | null>
   onMeetingStateChanged: (callback: (data: { isActive: boolean }) => void) => () => void
   onWindowMaximizedChanged: (callback: (isMaximized: boolean) => void) => () => void
   onEnsureExpanded: (callback: () => void) => () => void
@@ -303,6 +277,16 @@ export interface ElectronAPI {
   }>
   setUndetectable: (state: boolean) => Promise<{ success: boolean; error?: string }>
   getUndetectable: () => Promise<boolean>
+  getExamMode: () => Promise<boolean>
+  setExamMode: (enabled: boolean) => Promise<{ success: boolean; enabled?: boolean; reason?: string }>
+  clearPanic: () => Promise<{ success: boolean }>
+  examPreflightCheck: () => Promise<{ checks: Array<{ name: string; ok: boolean; detail?: string }>; allOk: boolean }>
+  onExamModeChanged: (callback: (enabled: boolean) => void) => () => void
+  getSetting: (key: string) => Promise<unknown>
+  setSetting: (key: string, value: unknown) => Promise<void>
+  onProxyHealth: (callback: (data: { healthy: boolean }) => void) => () => void
+  onExamError: (callback: (data: { message: string }) => void) => () => void
+  setContentProtection: (enable: boolean) => Promise<{ success: boolean }>
   setOverlayMousePassthrough: (enabled: boolean) => Promise<{ success: boolean }>
   toggleOverlayMousePassthrough: () => Promise<{ success: boolean; enabled: boolean }>
   getOverlayMousePassthrough: () => Promise<boolean>
@@ -335,7 +319,7 @@ export interface ElectronAPI {
   runLocalFallbackPreflight: () => Promise<any>
   switchToOllama: (model?: string, url?: string) => Promise<{ success: boolean; error?: string }>
   switchToGemini: (apiKey?: string, modelId?: string) => Promise<{ success: boolean; error?: string }>
-  testLlmConnection: (provider: 'gemini' | 'groq' | 'openai' | 'claude' | 'deepseek' | 'nvidia_nim' | 'openrouter' | 'fluxion' | 'agentrouter' | 'opencode', apiKey?: string) => Promise<{ success: boolean; error?: string }>
+  testLlmConnection: (provider: 'gemini' | 'groq' | 'openai' | 'claude' | 'deepseek' | 'nvidia_nim' | 'openrouter' | 'fluxion' | 'agentrouter', apiKey?: string) => Promise<{ success: boolean; error?: string }>
   selectServiceAccount: () => Promise<{ success: boolean; path?: string; cancelled?: boolean; error?: string }>
 
   // API Key Management
@@ -355,15 +339,15 @@ export interface ElectronAPI {
   refreshNinerouterModels: () => Promise<string[]>
   /** POSTs an unroutable model id: 401 means the key is wrong, anything else means it was accepted. */
   testNinerouterConnection: (config?: { apiKey?: string; baseURL?: string }) => Promise<{ ok: boolean; reason?: 'auth' | 'unreachable' | 'unconfigured'; error?: string; status?: number }>
-  setOpencodeApiKey: (apiKey: string) => Promise<{ success: boolean; error?: string; message?: string; models?: string[]; freeSkipped?: number; catalogueError?: string }>
-  getAvailableOpencodeModels: () => Promise<string[]>
   getAvailableLiteLLMModels: () => Promise<string[]>
   refreshLiteLLMModels: () => Promise<string[]>
   getCloudFetchedModels: () => Promise<{ models: Record<string, { id: string; label: string }[]>; fetchedAt: Record<string, number> }>
   getDisabledProviders: () => Promise<string[]>
   setDisabledProviders: (providers: string[]) => Promise<{ success: boolean; error?: string }>
   setCloudEnabledModels: (provider: string, models: string[]) => Promise<{ success: boolean; error?: string }>
-  setNativelyApiKey: (apiKey: string) => Promise<{ success: boolean; error?: string; proPending?: boolean; proError?: string; storedAs?: 'pack' }>
+  setApiKey: (apiKey: string) => Promise<{ success: boolean; error?: string; proPending?: boolean; proError?: string; storedAs?: 'pack' }>
+  /** @deprecated Use setApiKey. */
+  setNativelyApiKey?: (apiKey: string) => Promise<{ success: boolean; error?: string; proPending?: boolean; proError?: string; storedAs?: 'pack' }>
   setNvidiaNimSttModel: (model: string) => Promise<{ success: boolean; error?: string }>
   setSttModel: (provider: 'deepgram' | 'openai', model: string) => Promise<{ success: boolean; error?: string }>
   // ── In-app review / testimonial prompt ─────────────────────────────────
@@ -398,16 +382,32 @@ export interface ElectronAPI {
   }) => Promise<{ ok: boolean; error?: string; status?: number }>
   // See src/types/nativelyUsage.ts — one definition, shared with the preload
   // bridge. Four user-facing categories over five server-side meters.
-  getNativelyUsage: (force?: boolean, which?: 'active' | 'main' | 'pack') => Promise<import('./nativelyUsage').NativelyUsageResponse>
+  getUsage: (force?: boolean, which?: 'active' | 'main' | 'pack') => Promise<import('./nativelyUsage').NativelyUsageResponse>
+  /** @deprecated Use getUsage. */
+  getNativelyUsage?: (force?: boolean, which?: 'active' | 'main' | 'pack') => Promise<import('./nativelyUsage').NativelyUsageResponse>
+  getUpgradeLink: (family?: 'pack' | 'plan') => Promise<{ ok: boolean; token?: string | null; email?: string | null; error?: string }>
+  /** @deprecated Use getUpgradeLink. */
   getNativelyUpgradeLink?: (family?: 'pack' | 'plan') => Promise<{ ok: boolean; token?: string | null; email?: string | null; error?: string }>
   /** Move a live yearly plan up a yearly tier in place. No expectedAmount = preview only, nothing charged. */
+  yearlyUpgrade: (plan: string, expectedAmount?: number) => Promise<{ ok: boolean; changed?: boolean; error?: string; preview?: { plan: string; amount: number; currency: string } | null }>
+  /** @deprecated Use yearlyUpgrade. */
   nativelyYearlyUpgrade?: (plan: string, expectedAmount?: number) => Promise<{ ok: boolean; changed?: boolean; error?: string; preview?: { plan: string; amount: number; currency: string } | null }>
+  getPackKey: () => Promise<import('./nativelyUsage').NativelyPackKeyState>
+  /** @deprecated Use getPackKey. */
   getNativelyPackKey?: () => Promise<import('./nativelyUsage').NativelyPackKeyState>
+  removePackKey: () => Promise<{ ok: boolean; error?: string }>
+  /** @deprecated Use removePackKey. */
   removeNativelyPackKey?: () => Promise<{ ok: boolean; error?: string }>
+  onPackFallbackChanged: (cb: (state: { held: boolean; inUse: boolean; until: string | null; reason: string }) => void) => () => void
+  /** @deprecated Use onPackFallbackChanged. */
   onNativelyPackFallbackChanged?: (cb: (state: { held: boolean; inUse: boolean; until: string | null; reason: string }) => void) => () => void
-  getNativelyPlans: () => Promise<import('./nativelyUsage').NativelyPlansResponse>
-  resendNativelyKey: (email: string) => Promise<{ ok: boolean; message?: string; error?: string }>
-  getStoredCredentials: () => Promise<{ hasNativelyKey?: boolean; hasOwnAiKey?: boolean; hasGeminiKey: boolean; hasGroqKey: boolean; hasOpenaiKey: boolean; hasClaudeKey: boolean; hasDeepseekKey: boolean; hasNvidiaNimKey?: boolean; hasOpenrouterKey?: boolean; hasFluxionKey?: boolean; fluxionProtocol?: 'openai' | 'anthropic'; hasAgentRouterKey?: boolean; hasLitellmBaseURL?: boolean; litellmBaseURL?: string | null; litellmMaxTokens?: number | null; hasNinerouterBaseURL?: boolean; hasNinerouterKey?: boolean; ninerouterBaseURL?: string | null; ninerouterMaxTokens?: number | null; ninerouterThinking?: string | null; ninerouterModelMeta?: Record<string, { reasoning?: boolean; thinkingCanDisable?: boolean; thinkingFormat?: string }>; hasOpencodeKey?: boolean; opencodePreferredModel?: string; googleServiceAccountPath: string | null; sttProvider: 'none' | 'google' | 'groq' | 'openai' | 'deepgram' | 'elevenlabs' | 'azure' | 'ibmwatson' | 'soniox' | 'qwen' | 'nvidia_nim' | 'natively' | 'local-whisper' | 'apple-speech'; hasSttGroqKey: boolean; hasSttOpenaiKey: boolean; hasDeepgramKey: boolean; hasElevenLabsKey: boolean; hasAzureKey: boolean; azureRegion: string; hasIbmWatsonKey: boolean; ibmWatsonRegion: string; groqSttModel?: string; nvidiaNimSttModel?: string; sttModels?: { deepgram?: string; openai?: string }; hasSonioxKey?: boolean; hasQwenAsrKey?: boolean; hasTavilyKey?: boolean; geminiPreferredModel?: string; groqPreferredModel?: string; openaiPreferredModel?: string; claudePreferredModel?: string; deepseekPreferredModel?: string; nvidia_nimPreferredModel?: string; openrouterPreferredModel?: string; fluxionPreferredModel?: string; agentrouterPreferredModel?: string; litellmPreferredModel?: string; ninerouterPreferredModel?: string; disabledProviders?: string[]; cloudEnabledModels?: Record<string, string[]>; sttGroqKey?: string; sttOpenaiKey?: string; sttDeepgramKey?: string; sttElevenLabsKey?: string; sttAzureKey?: string; sttIbmKey?: string; sttSonioxKey?: string; sttQwenAsrKey?: string; openAiSttBaseUrl?: string }>
+  getPlans: () => Promise<import('./nativelyUsage').NativelyPlansResponse>
+  /** @deprecated Use getPlans. */
+  getNativelyPlans?: () => Promise<import('./nativelyUsage').NativelyPlansResponse>
+  resendKey: (email: string) => Promise<{ ok: boolean; message?: string; error?: string }>
+  /** @deprecated Use resendKey. */
+  resendNativelyKey?: (email: string) => Promise<{ ok: boolean; message?: string; error?: string }>
+  getStoredCredentials: () => Promise<{ hasNativelyKey?: boolean; hasOwnAiKey?: boolean; hasGeminiKey: boolean; hasGroqKey: boolean; hasOpenaiKey: boolean; hasClaudeKey: boolean; hasDeepseekKey: boolean; hasNvidiaNimKey?: boolean; hasOpenrouterKey?: boolean; hasFluxionKey?: boolean; fluxionProtocol?: 'openai' | 'anthropic'; hasAgentRouterKey?: boolean; hasLitellmBaseURL?: boolean; litellmBaseURL?: string | null; litellmMaxTokens?: number | null; hasNinerouterBaseURL?: boolean; hasNinerouterKey?: boolean; ninerouterBaseURL?: string | null; ninerouterMaxTokens?: number | null; ninerouterThinking?: string | null; ninerouterModelMeta?: Record<string, { reasoning?: boolean; thinkingCanDisable?: boolean; thinkingFormat?: string }>; googleServiceAccountPath: string | null; sttProvider: 'none' | 'google' | 'groq' | 'openai' | 'deepgram' | 'elevenlabs' | 'azure' | 'ibmwatson' | 'soniox' | 'qwen' | 'nvidia_nim' | 'natively' | 'local-whisper' | 'apple-speech'; hasSttGroqKey: boolean; hasSttOpenaiKey: boolean; hasDeepgramKey: boolean; hasElevenLabsKey: boolean; hasAzureKey: boolean; azureRegion: string; hasIbmWatsonKey: boolean; ibmWatsonRegion: string; groqSttModel?: string; nvidiaNimSttModel?: string; sttModels?: { deepgram?: string; openai?: string }; hasSonioxKey?: boolean; hasQwenAsrKey?: boolean; hasTavilyKey?: boolean; geminiPreferredModel?: string; groqPreferredModel?: string; openaiPreferredModel?: string; claudePreferredModel?: string; deepseekPreferredModel?: string; nvidia_nimPreferredModel?: string; openrouterPreferredModel?: string; fluxionPreferredModel?: string; agentrouterPreferredModel?: string; litellmPreferredModel?: string; ninerouterPreferredModel?: string; disabledProviders?: string[]; cloudEnabledModels?: Record<string, string[]>; sttGroqKey?: string; sttOpenaiKey?: string; sttDeepgramKey?: string; sttElevenLabsKey?: string; sttAzureKey?: string; sttIbmKey?: string; sttSonioxKey?: string; sttQwenAsrKey?: string; openAiSttBaseUrl?: string }>
   // R-10 resolution flow: ambiguous credential stores (names + last-4 only; null when nothing to resolve).
   getAmbiguousCredentialStores: () => Promise<{
     keyring: { keys: { name: string; last4: string }[]; mtimeIso: string | null };
@@ -436,8 +436,6 @@ export interface ElectronAPI {
   cardsRecord: (id: string, outcome: string, meta?: { until?: number }) => Promise<{ ok: boolean; ledger?: import('../lib/cards/cardPolicy.mjs').Ledger; error?: string }>
   /** Report a funnel event only the renderer can see (a card on screen, a locked feature opened). */
   funnelTrack: (eventType: string, props?: Record<string, string | number | boolean>) => Promise<{ ok: boolean; result?: string; error?: string }>
-  /** The last checkout link this install opened (null when none, or while Usage statistics is off). */
-  funnelLastCheckout: () => Promise<import('./lastCheckout').LastCheckout | null>
   cardsImportLegacy: (legacy: import('../lib/cards/cardPolicy.mjs').LegacyCardHistory) => Promise<{ ok: boolean; ledger?: import('../lib/cards/cardPolicy.mjs').Ledger; error?: string }>
   onCardsChanged: (cb: (ledger: import('../lib/cards/cardPolicy.mjs').Ledger) => void) => () => void
   onTrialEnded:   (cb: (data: { choice: string; expiresAt?: string; showEndedCard?: boolean }) => void) => () => void
@@ -894,8 +892,8 @@ export interface ElectronAPI {
   openContextDebugFolder: () => Promise<{ ok: boolean; error?: string }>
   clearContextDebugLogs: () => Promise<{ ok: boolean; removed?: number; error?: string }>
   exportContextDebugSession: () => Promise<{ ok: boolean; path?: string; error?: string }>
-  getHindsightConfig: () => Promise<{ baseUrl: string; hasApiKey: boolean; autoStart: boolean; serverCommand: string; llmProvider: string; available: boolean; mode: 'local' | 'cloud'; synthetic: boolean; explicitlyDisabled: boolean; authFailed: boolean }>
-  setHindsightConfig: (cfg: { baseUrl?: string; apiKey?: string; autoStart?: boolean; serverCommand?: string; llmProvider?: string; enableMemory?: boolean }) => Promise<{ success: boolean; healthy?: boolean; error?: string }>
+  getHindsightConfig: () => Promise<{ baseUrl: string; hasApiKey: boolean; autoStart: boolean; llmProvider: string; available: boolean; mode: 'local' | 'cloud'; synthetic: boolean; explicitlyDisabled: boolean; authFailed: boolean }>
+  setHindsightConfig: (cfg: { baseUrl?: string; apiKey?: string; autoStart?: boolean; llmProvider?: string; enableMemory?: boolean }) => Promise<{ success: boolean; healthy?: boolean; error?: string }>
   testHindsightConnection: () => Promise<{ healthy: boolean; error?: string }>
   updateMeetingTitle: (id: string, title: string) => Promise<boolean>
   updateMeetingSummary: (id: string, updates: { overview?: string, actionItems?: string[], keyPoints?: string[], actionItemsTitle?: string, keyPointsTitle?: string }) => Promise<boolean>
@@ -1284,11 +1282,6 @@ export interface ElectronAPI {
   profileDraftOwnAnswers: () => Promise<{ success: boolean; written?: string[]; error?: string }>;
   onProfileOwnAnswersUpdated: (callback: (data: { written: string[] }) => void) => () => void;
   profileGetProfile: () => Promise<any>
-  repoBriefsList: () => Promise<RepoBriefsState>
-  repoBriefsAdd: (url: string, projectName?: string) => Promise<({ success: true } & RepoBriefsState) | { success: false; error?: string; proRequired?: boolean }>
-  repoBriefsRemove: (key: string) => Promise<{ success: boolean } & Partial<RepoBriefsState>>
-  repoBriefsRefresh: (key: string) => Promise<{ success: boolean; error?: string } & Partial<RepoBriefsState>>
-  onRepoBriefsUpdated: (callback: (data: RepoBriefsState) => void) => () => void
   profileGetCompanyDossier: () => Promise<any | null>
   profileSelectFile: () => Promise<{ success?: boolean; cancelled?: boolean; filePath?: string; error?: string }>
 
@@ -1309,9 +1302,9 @@ export interface ElectronAPI {
   setTavilyApiKey: (apiKey: string) => Promise<{ success: boolean; error?: string }>
 
   // Dynamic Model Discovery & Live Catalog
-  fetchProviderModels: (provider: 'gemini' | 'groq' | 'openai' | 'claude' | 'deepseek' | 'nvidia_nim' | 'openrouter' | 'fluxion' | 'agentrouter' | 'opencode', apiKey: string) => Promise<{ success: boolean; models?: {id: string, label: string}[]; error?: string }>
+  fetchProviderModels: (provider: 'gemini' | 'groq' | 'openai' | 'claude' | 'deepseek' | 'nvidia_nim' | 'openrouter' | 'fluxion' | 'agentrouter', apiKey: string) => Promise<{ success: boolean; models?: {id: string, label: string}[]; error?: string }>
   onLiveCatalogUpdated: (callback: (data: { provider?: string; models?: { id: string; label: string }[] }) => void) => () => void
-  setProviderPreferredModel: (provider: 'gemini' | 'groq' | 'openai' | 'claude' | 'deepseek' | 'nvidia_nim' | 'openrouter' | 'fluxion' | 'agentrouter' | 'litellm' | 'ninerouter' | 'opencode', modelId: string) => Promise<void>
+  setProviderPreferredModel: (provider: 'gemini' | 'groq' | 'openai' | 'claude' | 'deepseek' | 'nvidia_nim' | 'openrouter' | 'fluxion' | 'agentrouter' | 'litellm' | 'ninerouter', modelId: string) => Promise<void>
 
   // License Management
   licenseActivate: (key: string) => Promise<{ success: boolean; error?: string }>
@@ -1359,12 +1352,6 @@ export interface ElectronAPI {
   getAutoAnswerAccess: () => Promise<{ available?: boolean; allowed: boolean; basis: 'pro' | 'sharing' | 'none'; uploads: boolean; consent: { version: number; grantedAt: string } | null; enabled: boolean }>;
   setAutoAnswerTrainingConsent: (granted: boolean) => Promise<{ success: boolean; error?: string }>;
   onAutoAnswerAccessRequired: (callback: (info: { reason: string }) => void) => () => void;
-  /** A Pro mode switched off, or trial data removed, without Pro (services/proStandDownNotice.ts); null when it is gone. */
-  onProStandDownNotice: (callback: (notice: { modeName: string | null; pack: 'ai' | 'stt' | 'both' | null; removedResume: boolean; removedJd: boolean; at: number } | null) => void) => () => void;
-  /** The overlay's banner for it was closed or acted on. */
-  proStandDownNoticeSeen: () => Promise<{ success: boolean }>;
-  /** One of the user's own AI keys was refused for good (LLMHelper.onOwnKeyRefused). */
-  onOwnKeyRefused: (callback: (info: { provider: 'gemini' | 'groq' | 'openai' | 'deepseek' | 'claude'; reason: 'no_credit' | 'invalid' }) => void) => () => void;
   // The on-device Auto Answer model: paid download (API keys + Pro) and its before/after card.
   getAutoAnswerModelStatus?: () => Promise<{ install: AutoAnswerModelInstall; savings: AutoAnswerModelSavings; judgeViaNatively?: boolean }>;
   installAutoAnswerModel?: () => Promise<{ install: AutoAnswerModelInstall; savings: AutoAnswerModelSavings; judgeViaNatively?: boolean }>;
@@ -1388,7 +1375,7 @@ export interface ElectronAPI {
   }>;
   setScreenshotDisplay: (preference: string) => Promise<{ success: boolean; error?: string }>;
   /** Settings › Overlay › Answer length. get: what answers use now (Smart without Pro). */
-  getAnswerLength: () => Promise<{ value: 'shorter' | 'smart' | 'longer'; setByRealtimePrompt?: boolean }>;
+  getAnswerLength: () => Promise<{ value: 'shorter' | 'smart' | 'longer' }>;
   setAnswerLength: (value: 'shorter' | 'smart' | 'longer') => Promise<{ success: boolean; error?: string; message?: string }>;
   cropperPickDisplay: () => void;
   cropperDrag: (active: boolean) => void;
@@ -1626,8 +1613,6 @@ export interface CodingProblemPayload {
   visibleCode?: string;
   language?: string;
   selectedText?: string;
-  /** What the page showed for the last run of the code (#646), as a labelled RUN RESULT section. */
-  runResult?: string;
 }
 
 export interface NotesPayload {

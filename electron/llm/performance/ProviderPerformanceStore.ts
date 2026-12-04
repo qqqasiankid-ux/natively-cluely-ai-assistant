@@ -595,7 +595,7 @@ function resolveStorageDir(): string | null {
     if (dir) return dir;
   } catch { /* not in Electron — fall through */ }
   try {
-    return path.join(os.tmpdir(), 'natively-provider-performance');
+    return path.join(os.tmpdir(), 'app-provider-performance');
   } catch {
     return null;
   }

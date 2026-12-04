@@ -39,6 +39,11 @@
 import { repeatsLiveText, type SttSource } from './sttGapRecovery';
 import { providerHasPendingWork, sttTailTimingFor, type SttTailTiming } from './sttTailTiming';
 
+/** Restarts at the base cadence before the gap between them starts doubling. */
+const PROBE_QUICK = 3;
+/** The longest gap between restarts, in probe periods. */
+const PROBE_MAX_GAP_TICKS = 8;
+
 /** The provider surface used here (main's STTProvider shares it). */
 export interface LiveStt {
     on(event: 'transcript', fn: (s: LiveSegment) => void): unknown;
@@ -94,8 +99,10 @@ export interface SttFailoverDeps {
 }
 
 export interface SttFailoverOptions {
-    /** How often a primary that is down is restarted while a stand-in leads. */
+    /** How often a primary that is down is restarted while a stand-in leads (the first few probes; then the gap doubles). */
     probeMs?: number;
+    /** After this many restarts of a primary that stays down the probe stops; the stand-in keeps leading. */
+    probeMaxAttempts?: number;
     /** A stand-in failing this many times in a row hands over to the next. */
     fallbackMaxErrors?: number;
     /** A stand-in's finals kept for the switch-back de-duplication. */
@@ -189,11 +196,15 @@ export class SttFailover {
     /** Stand-ins that failed during this outage. */
     private tried = new Set<string>();
     private probe: unknown = null;
+    /** Restarts done in this outage, and the probe ticks still to skip before the next one. */
+    private probes = 0;
+    private probeSkip = 0;
     private rate: number | null = null;
     private channels: number | null = null;
     private recentFinals: Array<{ text: string; at: number }> = [];
     private readonly now: () => number;
     private readonly probeMs: number;
+    private readonly probeMaxAttempts: number;
     private readonly fallbackMaxErrors: number;
     private readonly recentFinalsMs: number;
     private readonly retryAfterMs: number;
@@ -205,6 +216,7 @@ export class SttFailover {
     constructor(private readonly deps: SttFailoverDeps, options: SttFailoverOptions = {}) {
         this.now = deps.now ?? Date.now;
         this.probeMs = options.probeMs ?? 60_000;
+        this.probeMaxAttempts = options.probeMaxAttempts ?? 20;
         this.fallbackMaxErrors = options.fallbackMaxErrors ?? 3;
         this.recentFinalsMs = options.recentFinalsMs ?? 60_000;
         this.retryAfterMs = options.retryAfterMs ?? 120_000;
@@ -399,9 +411,20 @@ export class SttFailover {
     private startProbe(): void {
         if (this.probe !== null) return;
         const set = this.deps.setInterval ?? ((fn: () => void, ms: number) => setInterval(fn, ms));
+        this.probes = 0;
+        this.probeSkip = 0;
         this.probe = set(() => {
             if (this.phase !== 'fallback') return;
+            if (this.probeSkip > 0) { this.probeSkip--; return; }
             try { this.deps.restartPrimary(); } catch { /* next probe */ }
+            if (++this.probes >= this.probeMaxAttempts) {
+                this.deps.log?.(`${this.deps.source}: ${this.deps.primary} still down after ${this.probes} restarts; no more probes, the stand-in keeps leading`);
+                this.stopProbe();
+                return;
+            }
+            // The first PROBE_QUICK restarts keep the base cadence (most outages are a blip),
+            // then the gap doubles up to PROBE_MAX_GAP_TICKS probe periods.
+            this.probeSkip = Math.min(PROBE_MAX_GAP_TICKS, 2 ** Math.max(0, this.probes - PROBE_QUICK)) - 1;
         }, this.probeMs);
     }
 

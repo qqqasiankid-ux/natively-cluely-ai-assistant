@@ -1,6 +1,7 @@
 import { describeProbeError } from './probeError';
 import { IEmbeddingProvider } from './IEmbeddingProvider';
 import { embeddingSpaceKey } from '../embeddingSpace';
+import { isLoopbackOrPrivateHost } from '../../services/reranking/rerankerConfig';
 
 /**
  * A user-hosted, OpenAI-compatible embedding endpoint.
@@ -40,38 +41,71 @@ export interface CustomEmbeddingOptions {
  *     the path, leaving the host EMPTY — so it was stored as a valid endpoint
  *     and every request then failed with "could not reach the endpoint", which
  *     sends the user to check their server instead of their typo. Dropping the
- *     scheme is the single most likely thing to type, so it is coerced to
- *     `http://` rather than rejected.
+ *     scheme is the single most likely thing to type, so a scheme is supplied
+ *     (see the cleartext rule below) rather than the input rejected.
  *  2. Any scheme parses. `ftp://host/v1` was accepted and stored.
  *
  * So: coerce a scheme-less input, then require http/https AND a real host.
  *
- * Returns null for blank or unusable input so callers can distinguish
- * "not configured" from "configured wrongly".
+ * SECURITY: this endpoint receives the chunk TEXT and the Bearer key. Cleartext
+ * http:// is only acceptable where the traffic never leaves this machine or the
+ * local network (loopback, RFC-1918/ULA/link-local literals, mDNS `.local`). A
+ * scheme-less input therefore defaults to https:// for any other host, and an
+ * EXPLICIT http:// to one is refused rather than silently upgraded (the server
+ * may not speak TLS, and changing what the user typed hides the problem).
+ * validateUrlForSsrf is the inverse policy (it blocks the local hosts this
+ * provider exists for), so the local-host test is the reranker's, which shares
+ * this endpoint kind.
+ *
+ * Returns null for blank, unusable or refused input so callers can distinguish
+ * "not configured" from "configured wrongly"; customBaseUrlRefusal() says why
+ * a cleartext URL was refused.
  */
 export function normalizeCustomBaseUrl(raw?: string | null): string | null {
+  return resolveCustomBaseUrl(raw).url;
+}
+
+/** Why a well-formed URL was refused (cleartext to a remote host), else null. */
+export function customBaseUrlRefusal(raw?: string | null): string | null {
+  return resolveCustomBaseUrl(raw).refusal ?? null;
+}
+
+const CLEARTEXT_REFUSAL =
+  'Cleartext http:// is only allowed for this computer or your local network. Use https:// for a remote endpoint.';
+
+function isLocalNetworkUrl(url: string): boolean {
+  return isLoopbackOrPrivateHost(url) || new URL(url).hostname.toLowerCase().endsWith('.local');
+}
+
+function resolveCustomBaseUrl(raw?: string | null): { url: string | null; refusal?: string } {
   const trimmed = (raw || '').trim();
-  if (!trimmed) return null;
+  if (!trimmed) return { url: null };
   const withoutTrailing = trimmed.replace(/\/+$/, '');
 
-  // `host:port` and bare `host` get http://; anything already carrying a
-  // scheme is left alone so the protocol check below can reject it honestly.
+  // `host:port` and bare `host` get a scheme; anything already carrying one is
+  // left alone so the protocol check below can reject it honestly.
   //
   // Tested against `trimmed`, NOT `withoutTrailing`: stripping trailing slashes
   // turns "http://" into "http:", which no longer looks like a scheme and would
   // be coerced into "http://http:" — a URL with the host "http" that then
   // parses cleanly and is stored.
   const hasScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed);
-  const candidate = hasScheme ? withoutTrailing : `http://${withoutTrailing}`;
+  let candidate = hasScheme ? withoutTrailing : `http://${withoutTrailing}`;
 
   let parsed: URL;
-  try { parsed = new URL(candidate); } catch { return null; }
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
-  if (!parsed.host) return null;
+  try { parsed = new URL(candidate); } catch { return { url: null }; }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return { url: null };
+  if (!parsed.host) return { url: null };
+
+  if (parsed.protocol === 'http:' && !isLocalNetworkUrl(candidate)) {
+    if (hasScheme) return { url: null, refusal: CLEARTEXT_REFUSAL };
+    candidate = `https://${withoutTrailing}`;
+    parsed = new URL(candidate);
+  }
 
   // No path at all (or just "/") → this is a bare host; add the conventional /v1.
-  if (parsed.pathname === '' || parsed.pathname === '/') return `${candidate}/v1`;
-  return candidate;
+  if (parsed.pathname === '' || parsed.pathname === '/') return { url: `${candidate}/v1` };
+  return { url: candidate };
 }
 
 /** Host identity used in the space key. */
@@ -86,10 +120,12 @@ export class CustomEmbeddingProvider implements IEmbeddingProvider {
   readonly space: string;
 
   private readonly baseUrl: string | null;
+  private readonly refusal: string | null;
   private readonly apiKey?: string;
 
   constructor(opts: CustomEmbeddingOptions) {
     this.baseUrl = normalizeCustomBaseUrl(opts.baseUrl);
+    this.refusal = customBaseUrlRefusal(opts.baseUrl);
     this.model = opts.model;
     this.dimensions = opts.dimensions;
     this.apiKey = opts.apiKey;
@@ -113,7 +149,7 @@ export class CustomEmbeddingProvider implements IEmbeddingProvider {
 
   private async post(input: string | string[]): Promise<any> {
     if (!this.baseUrl) {
-      const err: any = new Error('No custom embedding endpoint configured');
+      const err: any = new Error(this.refusal || 'No custom embedding endpoint configured');
       err.retryable = false;
       throw err;
     }

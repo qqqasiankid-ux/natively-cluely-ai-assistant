@@ -199,7 +199,9 @@ export class MicrophoneCapture extends EventEmitter {
                     console.error('[MicrophoneCapture] Callback error:', err);
                     this.isRecording = false; // Allow recovery via restart
                     this.preWarmEnabled = false;
-                    this.emit('error', err);
+                    // destroy() strips the listeners; an unheard 'error' emit throws out of the native
+                    // callback (uncaughtException), so a late platform error is only logged (above).
+                    if (this.listenerCount('error') > 0) this.emit('error', err);
                     return;
                 }
                 if (chunk && chunk.length > 0) {

@@ -91,7 +91,7 @@ export interface ProfileMigrationState {
 export const BRAND_PROFILE_DIR_NAME = 'Natively';
 
 /** Receipt file proving the restore (alias → brand) already happened. */
-export const PROFILE_RESTORE_RECEIPT = '.natively-profile-restored.json';
+export const PROFILE_RESTORE_RECEIPT = '.app-profile-restored.json';
 
 /**
  * The disguise alias the 2.9.2 build pinned the profile to, per platform. MUST

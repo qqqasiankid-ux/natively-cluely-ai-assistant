@@ -17,6 +17,7 @@ import { useT } from '../i18n';
 import { FONT, INK_DARK, INK_LIGHT, PANEL, PANEL_INK, QuietButton, TOAST_SHADOW } from './UpdateModal';
 import { offerHeadline, offerSecondsLeft, type MeetingOfferLike } from '../lib/meetingOfferView.mjs';
 import { useCornerSlot } from '../hooks/useCornerSlot';
+import { brandOrNeutral } from '../lib/brandLabel.ts';
 
 export const MeetingOfferToast: React.FC = () => {
     const t = useT();
@@ -118,7 +119,7 @@ export const MeetingOfferToast: React.FC = () => {
                                 color: ink.strong, whiteSpace: 'nowrap', outline: 'none',
                             }}
                         >
-                            {secondsLeft !== null ? t('Start now') : t('Start Natively')}<ArrowRight size={13} strokeWidth={2} aria-hidden />
+                            {secondsLeft !== null ? t('Start now') : t('Start ' + brandOrNeutral('Natively'))}<ArrowRight size={13} strokeWidth={2} aria-hidden />
                         </button>
                         <QuietButton ink={ink} onClick={notNow}>{t('Not now')}</QuietButton>
                     </div>

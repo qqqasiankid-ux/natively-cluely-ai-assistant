@@ -211,7 +211,7 @@ describe('native module absent: activateWithApiKey must not clobber a perpetual 
       // API key leaves the user with Pro from neither credential. A bare
       // `skipped` made activateLicense() render the empty error as "Failed to
       // activate with API key" — blaming the one credential that is fine — and
-      // made the set-natively-api-key handler show nothing at all.
+      // made the set-app-api-key handler show nothing at all.
       assert.ok(
         result.error,
         `${provider}: an unverifiable license must explain why Pro is inactive`,

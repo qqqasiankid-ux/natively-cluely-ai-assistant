@@ -20,7 +20,7 @@
 //
 // Shared code: the same webContents and ipcMain calls on macOS and Windows.
 
-export const PRELOAD_READY_CHANNEL = 'natively:preload-ready';
+export const PRELOAD_READY_CHANNEL = 'app:preload-ready';
 /** Reloads per window before the guard gives up (so it can never loop). */
 export const PRELOAD_GUARD_MAX_RELOADS = 2;
 /** How long after did-finish-load the report may still arrive. */

@@ -151,13 +151,24 @@ export class DatabaseManager {
             } else if (app && typeof app.getPath === 'function') {
                 userDataPath = app.getPath('userData');
             } else {
-                userDataPath = path.join(os.tmpdir(), 'natively-no-electron-app');
+                userDataPath = path.join(os.tmpdir(), 'app-no-electron-app');
             }
         } catch {
-            userDataPath = path.join(os.tmpdir(), 'natively-no-electron-app');
+            userDataPath = path.join(os.tmpdir(), 'app-no-electron-app');
         }
         try { fs.mkdirSync(userDataPath, { recursive: true }); } catch { /* best effort */ }
-        this.dbPath = path.join(userDataPath, 'natively.db');
+        this.dbPath = path.join(userDataPath, 'app.db');
+        // Migrate from legacy natively.db if the new name doesn't exist yet.
+        const legacyDb = path.join(userDataPath, 'natively.db');
+        if (!fs.existsSync(this.dbPath) && fs.existsSync(legacyDb)) {
+            try {
+                fs.renameSync(legacyDb, this.dbPath);
+                for (const ext of ['-wal', '-shm']) {
+                    const old = legacyDb + ext;
+                    if (fs.existsSync(old)) fs.renameSync(old, this.dbPath + ext);
+                }
+            } catch { /* best effort — init() will create a fresh db if rename failed */ }
+        }
         // IMPORTANT: never throw out of the constructor. If init() throws and
         // escapes, `DatabaseManager.instance` is never assigned — so every
         // subsequent getInstance() call re-enters the constructor and re-emits
@@ -562,6 +573,22 @@ export class DatabaseManager {
         }
     }
 
+    /**
+     * Run one migration so its writes and the `user_version` bump in `fn`
+     * commit together. A throw rolls both back; the caller must not continue
+     * the chain. A step that already opened a transaction (v10) is not wrapped
+     * again — a second BEGIN would fail.
+     */
+    private migrationTransaction(fn: () => void): void {
+        const db = this.db;
+        if (!db) throw new Error('DatabaseManager.migrationTransaction: database not initialized');
+        if (db.inTransaction) {
+            fn();
+            return;
+        }
+        db.transaction(fn)();
+    }
+
     private runMigrations() {
         if (!this.db) return;
 
@@ -571,7 +598,8 @@ export class DatabaseManager {
         // Version 0 → 1: Initial schema (all core tables)
         if (version < 1) {
             console.log('[DatabaseManager] Applying migration v0 → v1: Initial schema');
-            this.db.exec(`
+            this.migrationTransaction(() => {
+            this.db!.exec(`
                 CREATE TABLE IF NOT EXISTS meetings (
                     id TEXT PRIMARY KEY,
                     title TEXT,
@@ -663,7 +691,8 @@ export class DatabaseManager {
                     embedding BLOB
                 );
             `);
-            this.db.pragma('user_version = 1');
+            this.db!.pragma('user_version = 1');
+            });
         }
 
         // Version 1 → 2: Add columns for existing installs (safe for fresh installs too)
@@ -671,15 +700,17 @@ export class DatabaseManager {
             console.log('[DatabaseManager] Applying migration v1 → v2: Add meetings columns');
             // For fresh installs these columns already exist from v1, so we guard with try/catch.
             // Unlike the old code, these are versioned and run exactly once.
+            this.migrationTransaction(() => {
             const columnsToAdd = [
                 "ALTER TABLE meetings ADD COLUMN calendar_event_id TEXT",
                 "ALTER TABLE meetings ADD COLUMN source TEXT",
                 "ALTER TABLE meetings ADD COLUMN is_processed INTEGER DEFAULT 1"
             ];
             for (const sql of columnsToAdd) {
-                try { this.db.exec(sql); } catch (e) { /* Column already exists from v1 CREATE */ }
+                try { this.db!.exec(sql); } catch (e) { /* Column already exists from v1 CREATE */ }
             }
-            this.db.pragma('user_version = 2');
+            this.db!.pragma('user_version = 2');
+            });
         }
 
         // Version 2 → 3: sqlite-vec virtual tables for native vector search
@@ -696,6 +727,7 @@ export class DatabaseManager {
             // no log line, no error. We only log when there's actual
             // legacy cleanup to report (a prior install that DID create
             // the broken tables).
+            this.migrationTransaction(() => {
             try {
                 this.tryProvisionLegacyVecTables();
                 if (this._lastLegacyCleanup > 0) {
@@ -708,7 +740,8 @@ export class DatabaseManager {
                 // required" which we now explicitly do NOT raise.
                 console.error('[DatabaseManager] v3 migration failed unexpectedly (non-fatal, will be retried at v8/v9):', (e as { message?: string })?.message || e);
             }
-            this.db.pragma('user_version = 3');
+            this.db!.pragma('user_version = 3');
+            });
         }
 
         // Version 3 → 4: Drop strict 768-dim vec0 tables to allow flexible embedding dimensions
@@ -718,6 +751,7 @@ export class DatabaseManager {
             // tables that v3 just CREATED. Since v3 no longer creates
             // them, and legacy repos already had them dropped in v3,
             // there's nothing to do on the happy path.
+            this.migrationTransaction(() => {
             try {
                 this.tryProvisionLegacyVecTables();
                 if (this._lastLegacyCleanup > 0) {
@@ -727,46 +761,53 @@ export class DatabaseManager {
             } catch (e) {
                 console.error('[DatabaseManager] v4 migration failed (non-fatal):', (e as { message?: string })?.message || e);
             }
-            this.db.pragma('user_version = 4');
+            this.db!.pragma('user_version = 4');
+            });
         }
 
         // Version 4 → 5: Add embedding provider and dimensions columns
         if (version < 5) {
             console.log('[DatabaseManager] Applying migration v4 → v5: Add embedding provider/dimensions columns');
+            this.migrationTransaction(() => {
             const columnsToAdd = [
                 "ALTER TABLE meetings ADD COLUMN embedding_provider TEXT",
                 "ALTER TABLE meetings ADD COLUMN embedding_dimensions INTEGER"
             ];
             for (const sql of columnsToAdd) {
-                try { this.db.exec(sql); } catch (e) { /* Column already exists */ }
+                try { this.db!.exec(sql); } catch (e) { /* Column already exists */ }
             }
-            this.db.pragma('user_version = 5');
+            this.db!.pragma('user_version = 5');
+            });
         }
 
         // Version 5 → 6: Add app_state table for KV storage (Ollama pull state, etc)
         if (version < 6) {
             console.log('[DatabaseManager] Applying migration v5 → v6: Add app_state table');
-            this.db.exec(`
+            this.migrationTransaction(() => {
+            this.db!.exec(`
                 CREATE TABLE IF NOT EXISTS app_state (
                     key TEXT PRIMARY KEY,
                     value TEXT
                 );
             `);
-            this.db.pragma('user_version = 6');
+            this.db!.pragma('user_version = 6');
+            });
         }
 
         // Version 6 → 7: Add indexes on transcripts and ai_interactions meeting_id
         // (Previously missing — causes O(N) full-table scans when fetching meeting details)
         if (version < 7) {
             console.log('[DatabaseManager] Applying migration v6 → v7: Add meeting_id indexes');
+            this.migrationTransaction(() => {
             try {
-                this.db.exec('CREATE INDEX IF NOT EXISTS idx_transcripts_meeting ON transcripts(meeting_id);');
-                this.db.exec('CREATE INDEX IF NOT EXISTS idx_ai_interactions_meeting ON ai_interactions(meeting_id, timestamp);');
+                this.db!.exec('CREATE INDEX IF NOT EXISTS idx_transcripts_meeting ON transcripts(meeting_id);');
+                this.db!.exec('CREATE INDEX IF NOT EXISTS idx_ai_interactions_meeting ON ai_interactions(meeting_id, timestamp);');
                 console.log('[DatabaseManager] Meeting ID indexes created successfully');
             } catch (e) {
                 console.error('[DatabaseManager] Failed to create indexes (non-fatal):', e);
             }
-            this.db.pragma('user_version = 7');
+            this.db!.pragma('user_version = 7');
+            });
         }
 
         // Version 7 → 8: Provision per-dimension vec0 tables (NOTE: this v8 ran in two broken
@@ -774,15 +815,17 @@ export class DatabaseManager {
         // tables. The v9 migration below corrects any v8 that used the old broken schema.)
         if (version < 8) {
             console.log('[DatabaseManager] Applying migration v7 → v8: Provision per-dimension vec0 tables');
+            this.migrationTransaction(() => {
             // Drop the legacy single-dim tables from v3/v4 if they exist and are unusable
-            try { this.db.exec('DROP TABLE IF EXISTS vec_chunks;'); } catch (_) {}
-            try { this.db.exec('DROP TABLE IF EXISTS vec_summaries;'); } catch (_) {}
+            try { this.db!.exec('DROP TABLE IF EXISTS vec_chunks;'); } catch (_) {}
+            try { this.db!.exec('DROP TABLE IF EXISTS vec_summaries;'); } catch (_) {}
 
             for (const dim of DatabaseManager.KNOWN_DIMS) {
                 this.ensureVecTableForDim(dim);
             }
             console.log('[DatabaseManager] v8 migration: per-dimension vec0 tables provisioned');
-            this.db.pragma('user_version = 8');
+            this.db!.pragma('user_version = 8');
+            });
         }
 
         // Version 8 → 9: Ensure per-dimension tables exist.
@@ -790,16 +833,17 @@ export class DatabaseManager {
         // or with the first incorrect v8 migration that didn't provision KNOWN_DIMS tables.
         if (version < 9) {
             console.log('[DatabaseManager] Applying migration v8 → v9: Ensure per-dimension vec0 tables exist');
+            this.migrationTransaction(() => {
             // Drop old single-dim orphan tables if they exist (float[1536] schema)
-            try { this.db.exec('DROP TABLE IF EXISTS vec_chunks;'); } catch (_) {}
-            try { this.db.exec('DROP TABLE IF EXISTS vec_summaries;'); } catch (_) {}
+            try { this.db!.exec('DROP TABLE IF EXISTS vec_chunks;'); } catch (_) {}
+            try { this.db!.exec('DROP TABLE IF EXISTS vec_summaries;'); } catch (_) {}
 
             let allOk = true;
             for (const dim of DatabaseManager.KNOWN_DIMS) {
                 this.ensureVecTableForDim(dim);
                 // Verify the table actually exists after provisioning
                 try {
-                    this.db.prepare(`SELECT count(*) FROM vec_chunks_${dim} LIMIT 1`).get();
+                    this.db!.prepare(`SELECT count(*) FROM vec_chunks_${dim} LIMIT 1`).get();
                 } catch (e) {
                     console.error(`[DatabaseManager] v9: vec_chunks_${dim} still missing after provisioning:`, e);
                     allOk = false;
@@ -810,7 +854,8 @@ export class DatabaseManager {
             } else {
                 console.warn('[DatabaseManager] v9 migration: some tables missing — sqlite-vec extension may not be loaded');
             }
-            this.db.pragma('user_version = 9');
+            this.db!.pragma('user_version = 9');
+            });
         }
 
         // Version 9 → 10: Add UNIQUE constraint on embedding_queue(meeting_id, chunk_id).
@@ -824,6 +869,9 @@ export class DatabaseManager {
                 // Wrap all steps in an explicit better-sqlite3 transaction for atomicity.
                 // If any step throws, the entire migration is rolled back cleanly —
                 // preventing the dangerous half-renamed table state that a bare exec() chain would leave.
+                // Already one transaction. The version bump stays inside it so a
+                // failure rolls the rename back and does not advance user_version.
+                // migrationTransaction() sees inTransaction and does not BEGIN again.
                 const migrate = this.db.transaction(() => {
                     // Step 1: Rename the existing table to a temp name
                     this.db!.exec('ALTER TABLE embedding_queue RENAME TO embedding_queue_old;');
@@ -853,24 +901,23 @@ export class DatabaseManager {
 
                     // Step 4: Drop the backup
                     this.db!.exec('DROP TABLE embedding_queue_old;');
+                    this.migrationTransaction(() => {
+                        this.db!.pragma('user_version = 10');
+                    });
                 });
                 migrate();
                 console.log('[DatabaseManager] v10 migration: embedding_queue UNIQUE constraint added ✓');
             } catch (e) {
-                console.error('[DatabaseManager] v10 migration failed — table structure unchanged:', e);
-                // user_version still advances. We do NOT retry — a failed rename leaves
-                // embedding_queue_old behind; retrying would cause "table already exists".
-                // In the failure case, INSERT OR IGNORE in queueMeeting() will still work
-                // for natural uniqueness (same meeting queued twice picks up existing rows),
-                // just without DB-enforced deduplication.
+                console.error('[DatabaseManager] v10 migration failed — rolled back, version unchanged:', e);
+                throw e;
             }
-            this.db.pragma('user_version = 10');
         }
 
         // Version 10 → 11: Add modes, mode_reference_files, and mode_note_sections tables
         if (version < 11) {
             console.log('[DatabaseManager] Applying migration v10 → v11: Add modes tables');
-            this.db.exec(`
+            this.migrationTransaction(() => {
+            this.db!.exec(`
                 CREATE TABLE IF NOT EXISTS modes (
                     id TEXT PRIMARY KEY,
                     name TEXT NOT NULL,
@@ -902,20 +949,22 @@ export class DatabaseManager {
             `);
             // Seed a default "General" mode as active
             const defaultModeId = 'mode_general_default';
-            this.db.prepare(`
+            this.db!.prepare(`
                 INSERT OR IGNORE INTO modes (id, name, template_type, custom_context, is_active)
                 VALUES (?, ?, ?, ?, 1)
             `).run(defaultModeId, 'General', 'general', '');
-            this.db.pragma('user_version = 11');
+            this.db!.pragma('user_version = 11');
+            });
         }
 
         // Version 11 → 12: Seed note sections for the default General mode if missing
         if (version < 12) {
             console.log('[DatabaseManager] Applying migration v11 → v12: Seed default General mode note sections');
+            this.migrationTransaction(() => {
             const defaultModeId = 'mode_general_default';
-            const modeExists = this.db.prepare('SELECT id FROM modes WHERE id = ?').get(defaultModeId);
+            const modeExists = this.db!.prepare('SELECT id FROM modes WHERE id = ?').get(defaultModeId);
             const existing = modeExists
-                ? this.db.prepare('SELECT id FROM mode_note_sections WHERE mode_id = ?').get(defaultModeId)
+                ? this.db!.prepare('SELECT id FROM mode_note_sections WHERE mode_id = ?').get(defaultModeId)
                 : null;
             if (modeExists && !existing) {
                 const defaultSections = [
@@ -923,19 +972,21 @@ export class DatabaseManager {
                     { title: 'Action items', description: 'Tasks and follow-ups identified.' },
                     { title: 'Key points',   description: 'Important points discussed.' },
                 ];
-                const insertSection = this.db.prepare(
+                const insertSection = this.db!.prepare(
                     'INSERT OR IGNORE INTO mode_note_sections (id, mode_id, title, description, sort_order) VALUES (?, ?, ?, ?, ?)'
                 );
                 defaultSections.forEach((s, i) => {
                     insertSection.run(`ns_general_${i}`, defaultModeId, s.title, s.description, i);
                 });
             }
-            this.db.pragma('user_version = 12');
+            this.db!.pragma('user_version = 12');
+            });
         }
 
         // Version 12 → 13: Backfill note sections for any mode instance that has none
         if (version < 13) {
             console.log('[DatabaseManager] Applying migration v12 → v13: Backfill missing mode note sections');
+            this.migrationTransaction(() => {
             const BACKFILL_SECTIONS: Record<string, Array<{ title: string; description: string }>> = {
                 general: [
                     { title: 'Summary',      description: 'High-level summary of the conversation.' },
@@ -986,12 +1037,12 @@ export class DatabaseManager {
                 ],
             };
 
-            const allModes = this.db.prepare('SELECT id, template_type FROM modes').all() as Array<{ id: string; template_type: string }>;
-            const insertSection = this.db.prepare(
+            const allModes = this.db!.prepare('SELECT id, template_type FROM modes').all() as Array<{ id: string; template_type: string }>;
+            const insertSection = this.db!.prepare(
                 'INSERT OR IGNORE INTO mode_note_sections (id, mode_id, title, description, sort_order) VALUES (?, ?, ?, ?, ?)'
             );
             for (const mode of allModes) {
-                const hasSection = this.db.prepare('SELECT id FROM mode_note_sections WHERE mode_id = ? LIMIT 1').get(mode.id);
+                const hasSection = this.db!.prepare('SELECT id FROM mode_note_sections WHERE mode_id = ? LIMIT 1').get(mode.id);
                 if (!hasSection) {
                     const sections = BACKFILL_SECTIONS[mode.template_type] ?? [];
                     sections.forEach((s, i) => {
@@ -1002,7 +1053,8 @@ export class DatabaseManager {
                     }
                 }
             }
-            this.db.pragma('user_version = 13');
+            this.db!.pragma('user_version = 13');
+            });
         }
 
         // NOTE: profile_custom_notes and profile_persona (v13→14, v14→15 below) are orphaned —
@@ -1010,7 +1062,8 @@ export class DatabaseManager {
         // Version 13 → 14: Add profile_custom_notes table
         if (version < 14) {
             console.log('[DatabaseManager] Applying migration v13 → v14: Add profile_custom_notes table');
-            this.db.exec(`
+            this.migrationTransaction(() => {
+            this.db!.exec(`
                 CREATE TABLE IF NOT EXISTS profile_custom_notes (
                     id INTEGER PRIMARY KEY CHECK (id = 1),
                     content TEXT NOT NULL DEFAULT '',
@@ -1018,13 +1071,15 @@ export class DatabaseManager {
                 );
                 INSERT OR IGNORE INTO profile_custom_notes (id, content) VALUES (1, '');
             `);
-            this.db.pragma('user_version = 14');
+            this.db!.pragma('user_version = 14');
+            });
         }
 
         // Version 14 → 15: Add profile_persona table
         if (version < 15) {
             console.log('[DatabaseManager] Applying migration v14 → v15: Add profile_persona table');
-            this.db.exec(`
+            this.migrationTransaction(() => {
+            this.db!.exec(`
                 CREATE TABLE IF NOT EXISTS profile_persona (
                     id INTEGER PRIMARY KEY CHECK (id = 1),
                     content TEXT NOT NULL DEFAULT '',
@@ -1032,7 +1087,8 @@ export class DatabaseManager {
                 );
                 INSERT OR IGNORE INTO profile_persona (id, content) VALUES (1, '');
             `);
-            this.db.pragma('user_version = 15');
+            this.db!.pragma('user_version = 15');
+            });
         }
 
         // Version 15 → 16: Add embedding_space identity column + backfill.
@@ -1048,12 +1104,13 @@ export class DatabaseManager {
         // time legacy rows were written (see electron/rag/embeddingSpace.ts:legacySpaceForProvider).
         if (version < 16) {
             console.log('[DatabaseManager] Applying migration v15 → v16: Add embedding_space column + backfill');
-            try { this.db.exec('ALTER TABLE meetings ADD COLUMN embedding_space TEXT'); } catch (e) { /* column already exists */ }
+            this.migrationTransaction(() => {
+            try { this.db!.exec('ALTER TABLE meetings ADD COLUMN embedding_space TEXT'); } catch (e) { /* column already exists */ }
             try {
                 // Build the CASE arms from the SAME shared map legacySpaceForProvider uses,
                 // so the migration backfill and the runtime space key can never drift apart.
                 const caseArms = buildLegacySpaceCaseSql();
-                this.db.exec(`
+                this.db!.exec(`
                     UPDATE meetings
                     SET embedding_space =
                         embedding_provider || ':' ||
@@ -1065,12 +1122,13 @@ export class DatabaseManager {
                     WHERE embedding_provider IS NOT NULL
                       AND embedding_space IS NULL;
                 `);
-                this.db.exec('CREATE INDEX IF NOT EXISTS idx_meetings_embedding_space ON meetings(embedding_space);');
+                this.db!.exec('CREATE INDEX IF NOT EXISTS idx_meetings_embedding_space ON meetings(embedding_space);');
                 console.log('[DatabaseManager] v16 migration: embedding_space backfilled + indexed ✓');
             } catch (e) {
                 console.error('[DatabaseManager] v16 migration backfill failed (non-fatal):', e);
             }
-            this.db.pragma('user_version = 16');
+            this.db!.pragma('user_version = 16');
+            });
         }
 
         // Version 16 → 17: Track post-meeting note generation state.
@@ -1079,9 +1137,11 @@ export class DatabaseManager {
         // never transcript or generated note content — so the UI can expose retry/regenerate.
         if (version < 17) {
             console.log('[DatabaseManager] Applying migration v16 → v17: Add summary_status column');
-            try { this.db.exec("ALTER TABLE meetings ADD COLUMN summary_status TEXT DEFAULT 'completed'"); } catch (e) { /* column already exists */ }
-            try { this.db.exec("UPDATE meetings SET summary_status = 'queued' WHERE is_processed = 0"); } catch (e) { /* non-fatal backfill */ }
-            this.db.pragma('user_version = 17');
+            this.migrationTransaction(() => {
+            try { this.db!.exec("ALTER TABLE meetings ADD COLUMN summary_status TEXT DEFAULT 'completed'"); } catch (e) { /* column already exists */ }
+            try { this.db!.exec("UPDATE meetings SET summary_status = 'queued' WHERE is_processed = 0"); } catch (e) { /* non-fatal backfill */ }
+            this.db!.pragma('user_version = 17');
+            });
         }
 
         // Version 17 → 18: Add compiled_prompt to mode_note_sections. When a user adds or
@@ -1091,8 +1151,10 @@ export class DatabaseManager {
         // title+description. Never stores transcript or note content.
         if (version < 18) {
             console.log('[DatabaseManager] Applying migration v17 → v18: Add compiled_prompt to mode_note_sections');
-            try { this.db.exec("ALTER TABLE mode_note_sections ADD COLUMN compiled_prompt TEXT DEFAULT ''"); } catch (e) { /* column already exists */ }
-            this.db.pragma('user_version = 18');
+            this.migrationTransaction(() => {
+            try { this.db!.exec("ALTER TABLE mode_note_sections ADD COLUMN compiled_prompt TEXT DEFAULT ''"); } catch (e) { /* column already exists */ }
+            this.db!.pragma('user_version = 18');
+            });
         }
 
         if (version < 19) {
@@ -1101,9 +1163,11 @@ export class DatabaseManager {
             // retriever can use real numbers instead of falling back to the
             // 3000-char text-length heuristic on every app restart.
             console.log('[DatabaseManager] Applying migration v18 → v19: Add page_count + extracted_page_count to mode_reference_files');
-            try { this.db.exec("ALTER TABLE mode_reference_files ADD COLUMN page_count INTEGER"); } catch (e) { /* column already exists */ }
-            try { this.db.exec("ALTER TABLE mode_reference_files ADD COLUMN extracted_page_count INTEGER"); } catch (e) { /* column already exists */ }
-            this.db.pragma('user_version = 19');
+            this.migrationTransaction(() => {
+            try { this.db!.exec("ALTER TABLE mode_reference_files ADD COLUMN page_count INTEGER"); } catch (e) { /* column already exists */ }
+            try { this.db!.exec("ALTER TABLE mode_reference_files ADD COLUMN extracted_page_count INTEGER"); } catch (e) { /* column already exists */ }
+            this.db!.pragma('user_version = 19');
+            });
         }
 
         if (version < 20) {
@@ -1114,7 +1178,8 @@ export class DatabaseManager {
             // All FKs cascade on mode/source deletion so a deleted reference
             // file's pack/cards/entities/relations are cleaned up automatically.
             console.log('[DatabaseManager] Applying migration v19 → v20: Add OKF knowledge_* tables');
-            this.db.exec(`
+            this.migrationTransaction(() => {
+            this.db!.exec(`
                 CREATE TABLE IF NOT EXISTS knowledge_sources (
                     id TEXT PRIMARY KEY,
                     type TEXT NOT NULL DEFAULT 'reference_file',
@@ -1230,7 +1295,8 @@ export class DatabaseManager {
                 );
                 CREATE INDEX IF NOT EXISTS idx_knowledge_index_versions_source_id ON knowledge_index_versions(source_id);
             `);
-            this.db.pragma('user_version = 20');
+            this.db!.pragma('user_version = 20');
+            });
         }
 
         if (version < 21) {
@@ -1242,7 +1308,8 @@ export class DatabaseManager {
             // knowledge_cards (added in v19→v20); this migration adds the
             // version-history table those columns' UI depends on.
             console.log('[DatabaseManager] Applying migration v20 → v21: Add knowledge_card_versions table');
-            this.db.exec(`
+            this.migrationTransaction(() => {
+            this.db!.exec(`
                 CREATE TABLE IF NOT EXISTS knowledge_card_versions (
                     id TEXT PRIMARY KEY,
                     card_id TEXT NOT NULL,
@@ -1259,7 +1326,8 @@ export class DatabaseManager {
                 );
                 CREATE INDEX IF NOT EXISTS idx_knowledge_card_versions_card_id ON knowledge_card_versions(card_id);
             `);
-            this.db.pragma('user_version = 21');
+            this.db!.pragma('user_version = 21');
+            });
         }
 
         if (version < 22) {
@@ -1284,6 +1352,7 @@ export class DatabaseManager {
             // Idempotent: WHERE page_count IS NULL ensures re-runs are no-ops.
             console.log('[DatabaseManager] Applying migration v21 → v22: Backfill NULL page_count + extracted_page_count on mode_reference_files');
             try {
+                this.migrationTransaction(() => {
                 // Phase 1: derive exact count from every [Page N] marker via
                 // recursive CTE. The CTE seeds with the first occurrence offset,
                 // then iterates `instr(content, '[Page ', prev + 1)` to find
@@ -1299,7 +1368,7 @@ export class DatabaseManager {
                 // from the first marker only (returned 1 for a 66-page PDF).
                 // The recursive CTE walks EVERY occurrence so MAX() finds the
                 // actual total. Test-engineer caught this on 2026-07-01.
-                const phaseOne = this.db.prepare(`
+                const phaseOne = this.db!.prepare(`
                     UPDATE mode_reference_files
                     SET page_count = (
                         -- Each row's content is its own subquery scope. CTE walks
@@ -1366,7 +1435,7 @@ export class DatabaseManager {
                 // Phase 2: heuristic for non-marked content (rare — only old
                 // pre-round-2 content or non-PDF text). Use 3000 chars/page to
                 // match the live ModeContextRetriever heuristic exactly.
-                const phaseTwo = this.db.prepare(`
+                const phaseTwo = this.db!.prepare(`
                     UPDATE mode_reference_files
                     SET page_count = MAX(1, CAST(LENGTH(content) / 3000 AS INTEGER)),
                         extracted_page_count = MAX(1, CAST(LENGTH(content) / 3000 AS INTEGER))
@@ -1379,7 +1448,8 @@ export class DatabaseManager {
                 // partial migration on every app start (which would retry
                 // any deterministic SQLite failure — e.g. recursion limit on
                 // a 5000+ marker pathological doc — forever).
-                this.db.pragma('user_version = 22');
+                this.db!.pragma('user_version = 22');
+                });
             } catch (e) {
                 console.error('[DatabaseManager] v22 backfill migration failed (re-throwing to halt startup so user sees the error):', e);
                 throw e;
@@ -1409,6 +1479,7 @@ export class DatabaseManager {
             // PII cards. Reference-file cards keep the default pii=0 — no behavior
             // change for the existing document OKF path.
             console.log('[DatabaseManager] Applying migration v22 → v23: profile OKF (knowledge_cards.pii)');
+            this.migrationTransaction(() => {
             const addPiiColumn = () => {
                 try {
                     this.db!.exec(`ALTER TABLE knowledge_cards ADD COLUMN pii INTEGER NOT NULL DEFAULT 0`);
@@ -1419,7 +1490,8 @@ export class DatabaseManager {
                 }
             };
             addPiiColumn();
-            this.db.pragma('user_version = 23');
+            this.db!.pragma('user_version = 23');
+            });
         }
 
         // The '__profile_okf__' sentinel row itself is ensured on EVERY boot,
@@ -1436,7 +1508,8 @@ export class DatabaseManager {
         // Both tables are ADDITIVE — no existing table or write path changes.
         if (version < 24) {
             console.log('[DatabaseManager] Applying migration v23 → v24: Context OS assistant_claims + turn_context_contracts');
-            this.db.exec(`
+            this.migrationTransaction(() => {
+            this.db!.exec(`
                 CREATE TABLE IF NOT EXISTS assistant_claims (
                     claim_id TEXT PRIMARY KEY,
                     turn_id TEXT NOT NULL,
@@ -1465,7 +1538,8 @@ export class DatabaseManager {
                 );
                 CREATE INDEX IF NOT EXISTS idx_turn_contracts_surface ON turn_context_contracts(surface);
             `);
-            this.db.pragma('user_version = 24');
+            this.db!.pragma('user_version = 24');
+            });
         }
 
         // Version 24 → 25: persisted ModeSourceContract (real-custom-mode-repair,
@@ -1480,12 +1554,14 @@ export class DatabaseManager {
         // read and persists the result (never re-derives per-turn again).
         if (version < 25) {
             console.log('[DatabaseManager] Applying migration v24 → v25: Add modes.source_contract_json');
-            const hasColumn = this.db.prepare(`PRAGMA table_info(modes)`).all()
+            this.migrationTransaction(() => {
+            const hasColumn = this.db!.prepare(`PRAGMA table_info(modes)`).all()
                 .some((col: any) => col.name === 'source_contract_json');
             if (!hasColumn) {
-                this.db.exec(`ALTER TABLE modes ADD COLUMN source_contract_json TEXT`);
+                this.db!.exec(`ALTER TABLE modes ADD COLUMN source_contract_json TEXT`);
             }
-            this.db.pragma('user_version = 25');
+            this.db!.pragma('user_version = 25');
+            });
         }
 
         // Version 25 → 26: modes.is_builtin (2026-08-09).
@@ -1505,12 +1581,14 @@ export class DatabaseManager {
         // createMode and get note sections and a source contract for free.
         if (version < 26) {
             console.log('[DatabaseManager] Applying migration v25 → v26: Add modes.is_builtin');
-            const hasColumn = this.db.prepare(`PRAGMA table_info(modes)`).all()
+            this.migrationTransaction(() => {
+            const hasColumn = this.db!.prepare(`PRAGMA table_info(modes)`).all()
                 .some((col: any) => col.name === 'is_builtin');
             if (!hasColumn) {
-                this.db.exec(`ALTER TABLE modes ADD COLUMN is_builtin INTEGER NOT NULL DEFAULT 0`);
+                this.db!.exec(`ALTER TABLE modes ADD COLUMN is_builtin INTEGER NOT NULL DEFAULT 0`);
             }
-            this.db.pragma('user_version = 26');
+            this.db!.pragma('user_version = 26');
+            });
         }
 
         // Version 26 → 27: usage_outbox — durable queue for client-reported
@@ -1537,7 +1615,8 @@ export class DatabaseManager {
         // re-sent. compactOutbox() removes them after 7 days.
         if (version < 27) {
             console.log('[DatabaseManager] Applying migration v26 → v27: usage_outbox');
-            this.db.exec(`
+            this.migrationTransaction(() => {
+            this.db!.exec(`
                 CREATE TABLE IF NOT EXISTS usage_outbox (
                     event_id        TEXT PRIMARY KEY,
                     layer           TEXT NOT NULL DEFAULT 'ledger',
@@ -1554,7 +1633,8 @@ export class DatabaseManager {
                 CREATE INDEX IF NOT EXISTS usage_outbox_created_idx
                     ON usage_outbox (created_at);
             `);
-            this.db.pragma('user_version = 27');
+            this.db!.pragma('user_version = 27');
+            });
         }
 
         // user_titled flag on meetings (RC-7, 2026-08-21). A user rename was
@@ -1573,16 +1653,19 @@ export class DatabaseManager {
         // silently lost. An additive nullable column is idempotent by
         // construction (the try/catch absorbs "duplicate column"), so it must
         // not depend on a version counter that concurrent branches can race.
-        try { this.db.exec("ALTER TABLE meetings ADD COLUMN user_titled INTEGER DEFAULT 0"); } catch (e) { /* Column already exists */ }
+        // The four additive columns and the v28 stamp commit together. Each
+        // ALTER still swallows "duplicate column" so a later boot can self-heal.
+        this.migrationTransaction(() => {
+        try { this.db!.exec("ALTER TABLE meetings ADD COLUMN user_titled INTEGER DEFAULT 0"); } catch (e) { /* Column already exists */ }
         // The linked calendar event's snapshot (Meeting.calendarEvent), 2026-09-27.
         // Additive and nullable, so applied the same unconditional way.
-        try { this.db.exec("ALTER TABLE meetings ADD COLUMN calendar_event_json TEXT"); } catch (e) { /* Column already exists */ }
+        try { this.db!.exec("ALTER TABLE meetings ADD COLUMN calendar_event_json TEXT"); } catch (e) { /* Column already exists */ }
         // Which of the other side's voices said a line (speaker_2…, named in the
         // meeting's speakerLabels): the call's speaking record (2026-09-27) puts
         // names on group calls, whose voices share one channel. `speaker` keeps
         // the channel, so everything that reads it is unchanged. Additive and
         // nullable, applied the same unconditional way.
-        try { this.db.exec("ALTER TABLE transcripts ADD COLUMN speaker_id TEXT"); } catch (e) { /* Column already exists */ }
+        try { this.db!.exec("ALTER TABLE transcripts ADD COLUMN speaker_id TEXT"); } catch (e) { /* Column already exists */ }
         // Where each line came from (2026-10-04): speech, typed chat, or the
         // assistant. The session knew this while the meeting ran, but the saved
         // rows did not, so everything that re-reads a saved meeting (search
@@ -1590,10 +1673,11 @@ export class DatabaseManager {
         // assistant's answers as things said in the meeting. NULL on older rows;
         // readers fall back to the speaker (see savedTranscriptOrigin.ts).
         // Additive and nullable, applied the same unconditional way.
-        try { this.db.exec("ALTER TABLE transcripts ADD COLUMN origin TEXT"); } catch (e) { /* Column already exists */ }
+        try { this.db!.exec("ALTER TABLE transcripts ADD COLUMN origin TEXT"); } catch (e) { /* Column already exists */ }
         if (version < 28) {
-            this.db.pragma('user_version = 28');
+            this.db!.pragma('user_version = 28');
         }
+        });
 
         // MERGE NOTE (2026-08-23): SECOND renumbering. main advanced and claimed
         // 28 for meetings.user_titled — a real ALTER TABLE — while this branch's
@@ -1665,7 +1749,8 @@ export class DatabaseManager {
         if (pageRepairPending) {
             console.log('[DatabaseManager] Applying migration v28 → v29: Repair v22 page_count/extracted_page_count corruption');
             try {
-                const repaired = this.db.prepare(`
+                this.migrationTransaction(() => {
+                const repaired = this.db!.prepare(`
                     UPDATE mode_reference_files
                     SET page_count = (
                         WITH RECURSIVE cte_pages(rest, page_num) AS (
@@ -1735,7 +1820,7 @@ export class DatabaseManager {
                 // rather than claiming full coverage. (A scanned PDF with
                 // extracted_page_count = 0 was already safe: `?? null` preserves 0
                 // and the IS NULL guard skips it.)
-                const filled = this.db.prepare(`
+                const filled = this.db!.prepare(`
                     UPDATE mode_reference_files
                     SET extracted_page_count = page_count
                     WHERE extracted_page_count IS NULL
@@ -1745,8 +1830,10 @@ export class DatabaseManager {
                 console.log(`[DatabaseManager] v29 repair: re-derived ${repaired.changes} marker-bearing rows, filled ${filled.changes} extracted_page_count values`);
                 // Succeeded — clear any pending marker from an earlier failed launch.
                 try {
-                    this.db.prepare('DELETE FROM app_state WHERE key = ?').run(PAGE_COUNT_REPAIR_PENDING_KEY);
+                    this.db!.prepare('DELETE FROM app_state WHERE key = ?').run(PAGE_COUNT_REPAIR_PENDING_KEY);
                 } catch { /* the repair itself is what matters */ }
+                if (version < 29) this.db!.pragma('user_version = 29');
+                });
             } catch (e) {
                 // R-05 found the original hazard here: this block swallows rather
                 // than re-throwing so the repair retries next launch, but `version`
@@ -1762,8 +1849,13 @@ export class DatabaseManager {
                 // repair is never forgotten — is preserved by the marker, not by
                 // freezing user_version.
                 try {
-                    this.db.prepare('INSERT OR REPLACE INTO app_state (key, value) VALUES (?, ?)')
+                    // Marker and version bump commit together. A crash must not
+                    // advance the schema counter and forget that the repair is owed.
+                    this.migrationTransaction(() => {
+                    this.db!.prepare('INSERT OR REPLACE INTO app_state (key, value) VALUES (?, ?)')
                         .run(PAGE_COUNT_REPAIR_PENDING_KEY, '1');
+                    if (version < 29) this.db!.pragma('user_version = 29');
+                    });
                     console.error('[DatabaseManager] page-count repair failed; marked pending and will retry on the next launch. '
                         + 'Later migrations still run — this repair changes no schema:', e);
                 } catch (markErr) {
@@ -1775,7 +1867,6 @@ export class DatabaseManager {
                     return;
                 }
             }
-            if (version < 29) this.db.pragma('user_version = 29');
         }
 
         // Version 28 → 29: rebuild the vec0 tables with distance_metric=cosine (F-410).
@@ -1822,8 +1913,10 @@ export class DatabaseManager {
                 //     runs again on every launch until nothing is left —
                 //     independent of user_version, like the page-count repair
                 //     above.
+                this.migrationTransaction(() => {
                 this.repairVecTables({ fromMigration: true });
-                this.db.pragma('user_version = 30');
+                this.db!.pragma('user_version = 30');
+                });
             } catch (e) {
                 console.error('[DatabaseManager] v30 vec0 cosine rebuild failed (leaving version at 29 to retry next launch):', e);
                 // R-22: stop here, as v28/v29 do. v30 is currently the LAST
@@ -1853,7 +1946,8 @@ export class DatabaseManager {
                 // Serving one screen's transcription for another is a
                 // confidently wrong answer about an error code the user can see
                 // with their own eyes, which is worse than no cache at all.
-                this.db.exec(`
+                this.migrationTransaction(() => {
+                this.db!.exec(`
                     CREATE TABLE IF NOT EXISTS screenshot_descriptions (
                         image_sha256 TEXT PRIMARY KEY,
                         description  TEXT NOT NULL,
@@ -1864,7 +1958,8 @@ export class DatabaseManager {
                     CREATE INDEX IF NOT EXISTS idx_screenshot_descriptions_created
                         ON screenshot_descriptions(created_at);
                 `);
-                this.db.pragma('user_version = 31');
+                this.db!.pragma('user_version = 31');
+                });
             } catch (e) {
                 console.error('[DatabaseManager] v31 screenshot description cache failed (leaving version at 30 to retry next launch):', e);
                 // Same rule as v28/v29/v30 above: stop rather than fall through,
@@ -1882,7 +1977,8 @@ export class DatabaseManager {
                 // per question. `status` is 'draft' while the text is Natively's own
                 // proposal and 'saved' once the user wrote or approved it; only
                 // 'saved' rows are ever read by an answer.
-                this.db.exec(`
+                this.migrationTransaction(() => {
+                this.db!.exec(`
                     CREATE TABLE IF NOT EXISTS profile_own_answers (
                         key        TEXT PRIMARY KEY,
                         answer     TEXT NOT NULL DEFAULT '',
@@ -1890,7 +1986,8 @@ export class DatabaseManager {
                         updated_at TEXT NOT NULL DEFAULT (datetime('now'))
                     );
                 `);
-                this.db.pragma('user_version = 32');
+                this.db!.pragma('user_version = 32');
+                });
             } catch (e) {
                 console.error('[DatabaseManager] v32 own answers failed (leaving version at 31 to retry next launch):', e);
                 // Same rule as v28 to v31 above: stop rather than fall through.
@@ -1907,15 +2004,58 @@ export class DatabaseManager {
                 // 2026-10-15 benchmark had accepted drafts override the user's own
                 // notes on why they are leaving and on their weakness. Rows from
                 // before this column are treated as the user's own words.
-                const cols = this.db.prepare("PRAGMA table_info('profile_own_answers')").all() as Array<{ name: string }>;
+                this.migrationTransaction(() => {
+                const cols = this.db!.prepare("PRAGMA table_info('profile_own_answers')").all() as Array<{ name: string }>;
                 if (!cols.some((c) => c.name === 'origin')) {
-                    this.db.exec(`ALTER TABLE profile_own_answers ADD COLUMN origin TEXT NOT NULL DEFAULT 'user' CHECK (origin IN ('user', 'drafted'));`);
+                    this.db!.exec(`ALTER TABLE profile_own_answers ADD COLUMN origin TEXT NOT NULL DEFAULT 'user' CHECK (origin IN ('user', 'drafted'));`);
                     // A row still waiting as a draft was written by Natively, whatever the default says.
-                    this.db.exec(`UPDATE profile_own_answers SET origin = 'drafted' WHERE status = 'draft';`);
+                    this.db!.exec(`UPDATE profile_own_answers SET origin = 'drafted' WHERE status = 'draft';`);
                 }
-                this.db.pragma('user_version = 33');
+                this.db!.pragma('user_version = 33');
+                });
             } catch (e) {
                 console.error('[DatabaseManager] v33 own-answer origin failed (leaving version at 32 to retry next launch):', e);
+                return;
+            }
+        }
+
+        if (version < 34) {
+            console.log('[DatabaseManager] Applying migration v33 → v34: remove persisted screenshot previews');
+            try {
+                this.migrationTransaction(() => {
+                    this.db!.pragma('secure_delete = ON');
+                    this.db!.exec(`
+                        UPDATE ai_interactions
+                        SET metadata_json = json_remove(metadata_json, '$.images')
+                        WHERE json_valid(metadata_json)
+                          AND json_type(metadata_json, '$.images') IS NOT NULL
+                    `);
+                });
+                // Rebuild the DB so removed preview bytes are not left in free pages.
+                this.db!.exec('VACUUM');
+                try { this.db!.pragma('wal_checkpoint(TRUNCATE)'); } catch { /* non-WAL database */ }
+                this.db!.pragma('user_version = 34');
+            } catch (e) {
+                console.error('[DatabaseManager] v34 screenshot-preview removal failed (leaving version at 33 to retry next launch):', e);
+                return;
+            }
+        }
+
+        if (version < 35) {
+            console.log('[DatabaseManager] Applying migration v34 → v35: drop persisted screenshot transcriptions');
+            try {
+                this.migrationTransaction(() => {
+                    this.db!.pragma('secure_delete = ON');
+                    // The text of the user's screen is screen data: it now lives in memory
+                    // only (ScreenshotDescriptionStore.ts).
+                    this.db!.exec('DROP TABLE IF EXISTS screenshot_descriptions');
+                });
+                // Rebuild the DB so the dropped transcriptions are not left in free pages.
+                this.db!.exec('VACUUM');
+                try { this.db!.pragma('wal_checkpoint(TRUNCATE)'); } catch { /* non-WAL database */ }
+                this.db!.pragma('user_version = 35');
+            } catch (e) {
+                console.error('[DatabaseManager] v35 screenshot-transcription removal failed (leaving version at 34 to retry next launch):', e);
                 return;
             }
         }
@@ -3251,6 +3391,11 @@ export class DatabaseManager {
         settle();
         if (!dropped) return;
 
+        // VACUUM cannot run inside a transaction. v30 wraps this call so the
+        // rebuild and user_version commit together.
+        // shortcut: skip reclaim while a migration transaction is open; free pages are reused.
+        if (db.inTransaction) return;
+
         // The dropped blocks are free pages now; the file only shrinks on VACUUM.
         // Worth a full rewrite only when it gives back a real share of the file
         // AND what is left is small enough to copy quickly — on a large database
@@ -3766,8 +3911,8 @@ export class DatabaseManager {
             deleteInteractions.run(meeting.id);
             if (meeting.usage) {
                 for (const usage of meeting.usage) {
-                    // items (or a follow-up-questions answer array) and any screenshot
-                    // previews — see usageMetadata.ts for the stored shapes.
+                    // Text items only; screenshot previews are never persisted —
+                    // see usageMetadata.ts for the stored shapes.
                     const metadata = encodeUsageMetadata(usage);
 
                     // Only values SQLite can bind (2026-10-15): one answer holding

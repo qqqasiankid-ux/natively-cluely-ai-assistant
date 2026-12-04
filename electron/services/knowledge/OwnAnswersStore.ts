@@ -62,7 +62,7 @@ export function saveOwnAnswer(key: string, text: unknown): { ok: boolean; text: 
 }
 
 /** Approve drafts as they stand: the given keys, or every draft. Returns how many changed. */
-export function useOwnAnswerDrafts(keys?: readonly string[]): number {
+export function applyOwnAnswerDrafts(keys?: readonly string[]): number {
   const d = db();
   if (!d) return 0;
   const wanted = keys?.length ? keys.filter((k) => ownAnswerQuestion(k)) : OWN_ANSWER_QUESTIONS.map((q) => q.key);

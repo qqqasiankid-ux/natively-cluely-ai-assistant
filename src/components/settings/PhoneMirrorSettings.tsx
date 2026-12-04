@@ -14,6 +14,7 @@ import { NativelyGlyph } from './help/HelpGraphics';
 import { Disclosure, DisclosureChevron } from '../ui/AccordionSection';
 import { SettingsToggle } from './SettingsToggle';
 import { copyText } from '../../lib/copyText';
+import { brandOrNeutral } from '../../lib/brandLabel.ts';
 
 // Companion is built from the parts General and Audio are built from, not from a
 // system of its own: Audio's section heading, General's row (40px tile,
@@ -510,7 +511,7 @@ const PairingCountdown: React.FC<{ deadline: number; total: number; onExpired: (
         <p className="text-xs text-text-secondary mt-0.5">
           {t('Click')}{' '}
           <span className="font-medium" style={{ color: textInk }}>
-            {t('Connect to Natively')}
+            {t('Connect to ' + brandOrNeutral('Natively'))}
           </span>{' '}
           {t('in the extension popup.')}
         </p>
@@ -1234,17 +1235,17 @@ export const PhoneMirrorSettings: React.FC = () => {
         {/* ── Browser Extension: talks to the same local server, so it needs
             Phone Mirror running before it can pair. ── */}
         <section>
-          <SectionHeading title={t('Browser Extension')} subtitle={t("Send the page you're reading to Natively.")} />
+          <SectionHeading title={t('Browser Extension')} subtitle={t("Send the page you're reading to " + brandOrNeutral('Natively') + ".")} />
 
           <CompanionRow
             icon={<NativelyGlyph size={20} />}
-            title="Natively Companion"
+            title={brandOrNeutral('Natively') + " Companion"}
             badge={extBadge}
             descriptionKey={shownRunning ? 'ext-on' : 'ext-off'}
             description={
               shownRunning ? (
                 <>
-                  {t('Sends your active tab to Natively.')}{' '}
+                  {t('Sends your active tab to ' + brandOrNeutral('Natively') + '.')}{' '}
                   <kbd className="px-1.5 py-0.5 rounded bg-bg-input border border-border-subtle font-mono text-[10px] text-text-primary">
                     {isMac ? '⌘' : 'Ctrl'}+Y
                   </kbd>{' '}

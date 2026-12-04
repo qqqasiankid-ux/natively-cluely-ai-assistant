@@ -36,3 +36,12 @@ test('close handler clears the stale closed WebSocket reference', () => {
 
   assert.ok(/if\s*\(\s*this\.ws\s*===\s*ws\s*\)\s*this\.ws\s*=\s*null\s*;/.test(closeBody), 'BUG: closed sockets must not remain as this.ws while retry timer is pending.');
 });
+
+test('reconnect retry is bounded, not infinite', () => {
+  const methodMatch = /private\s+scheduleReconnect\s*\(\s*\)\s*:\s*void\s*{([\s\S]*?)\n    }/.exec(source);
+  assert.ok(methodMatch, 'could not locate scheduleReconnect method');
+  assert.ok(/MAX_RECONNECT_ATTEMPTS\s*=\s*12/.test(source), 'a finite reconnect cap must exist');
+  assert.ok(/this\.reconnectAttempts\s*>=\s*this\.MAX_RECONNECT_ATTEMPTS/.test(methodMatch[1]), 'stop scheduling once the cap is reached');
+  assert.ok(/this\.reconnectAttempts\+\+/.test(methodMatch[1]), 'DNS and non-DNS retries both count toward the cap');
+  assert.ok(/terminal:\s*true/.test(methodMatch[1]), 'emit a terminal error at the cap');
+});

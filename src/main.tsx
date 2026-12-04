@@ -6,6 +6,7 @@ import { THEME_CACHE_KEY, applyResolvedTheme } from "./lib/themeTransition.mjs"
 import { createSwitchableTooltipGuard, installNativeTooltipGuard, shouldSuppressNativeTooltips } from "./lib/nativeTooltipGuard.mjs"
 import { wireStealthTooltips } from "./lib/stealthTooltips.mjs"
 import { installOrphanReleaseClick, shouldRecoverOrphanReleases } from "./lib/orphanReleaseGuard.mjs"
+import { setRendererUndetectable } from "./lib/brandLabel.ts"
 
 // ── Renderer crash/hang diagnostics ─────────────────────────────────────────
 // Surface uncaught errors and unhandled promise rejections through console.error
@@ -62,6 +63,22 @@ if (shouldRecoverOrphanReleases(
 )) {
   installOrphanReleaseClick(window);
 }
+
+// Brand text is read during the first React commit, so seed it before mounting.
+let rendererUndetectableEventSeen = false;
+let brandReactRoot: ReturnType<typeof ReactDOM.createRoot> | null = null;
+let brandReactTree: React.ReactElement | null = null;
+const rerenderBrandText = () => {
+  if (brandReactRoot && brandReactTree) brandReactRoot.render(React.cloneElement(brandReactTree));
+};
+window.electronAPI?.onUndetectableChanged?.((state) => {
+  rendererUndetectableEventSeen = true;
+  setRendererUndetectable(state);
+  rerenderBrandText();
+});
+const rendererBrandReady = (window.electronAPI?.getUndetectable?.() ?? Promise.resolve(false))
+  .then((state) => { if (!rendererUndetectableEventSeen) setRendererUndetectable(state); })
+  .catch(() => {});
 
 // The overlay family never shows a native tooltip: it is a separate OS window
 // outside the overlay's content protection, so it appears in screen shares.
@@ -129,7 +146,7 @@ try {
     const windowParam = new URLSearchParams(window.location.search).get('window') ?? '';
     const LIGHT_ROUTES = ['overlay-pill', 'overlay-toggle', 'cropper', 'settings', 'model-selector', 'notes'];
 
-    const mount = LIGHT_ROUTES.includes(windowParam)
+    const mount = rendererBrandReady.then(() => LIGHT_ROUTES.includes(windowParam)
       ? import('./AuxRoot').then(({ default: AuxRoot }) => (
           // No LanguageProvider: nothing on these routes uses i18n, and adding
           // a provider that does would pull it straight back in.
@@ -145,10 +162,12 @@ try {
               </LanguageProvider>
             </React.StrictMode>
           ),
-        );
+        ));
 
     mount
       .then((tree) => {
+        brandReactRoot = root;
+        brandReactTree = tree;
         root.render(tree);
         // eslint-disable-next-line no-console
         console.log(`[renderer] React root render() dispatched (route=${windowParam || 'launcher(default)'})`);

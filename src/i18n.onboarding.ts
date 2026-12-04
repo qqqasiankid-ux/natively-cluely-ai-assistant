@@ -36,6 +36,7 @@ const ROWS: Record<string, Row> = {
     'Tus 30 minutos gratis empiezan con tu primera reunión. Sin tarjeta.',
   ],
   'Watch a 9-minute demo': ['Смотреть 9-минутное демо', '观看 9 分钟演示', '9 分のデモを見る', 'Ver una demo de 9 minutos'],
+  'Use my own API keys': ['Использовать свои API-ключи', '使用我自己的 API 密钥', '自分の API キーを使う', 'Usar mis propias claves API'],
   'By continuing, you agree to our {terms} and {privacy}.': [
     'Продолжая, вы принимаете наши {terms} и {privacy}.',
     '继续即表示你同意我们的{terms}和{privacy}。',

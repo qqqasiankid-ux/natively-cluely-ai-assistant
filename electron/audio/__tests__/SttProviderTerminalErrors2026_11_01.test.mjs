@@ -125,10 +125,10 @@ describe('Natively Pro relay', () => {
             ['auth_required', 'Sign In Required'],
         ];
         for (const [code, title] of cases) {
-            const err = nativelyProServerError({ error: code, message: 'Renew at heynatively.com/pricing' }, true);
+            const err = nativelyProServerError({ error: code, message: 'Renew at natively.software/api' }, true);
             assert.equal(err.code, code);
             assert.equal(err.terminal, true);
-            assert.equal(err.message, `${code}: Renew at heynatively.com/pricing`);
+            assert.equal(err.message, `${code}: Renew at natively.software/api`);
             assert.deepEqual([seen(err).kind, seen(err).title], ['auth', title], code);
         }
         const quota = nativelyProServerError({ error: 'transcription_quota_exceeded' }, true);
@@ -212,7 +212,7 @@ describe('Soniox', () => {
 describe('Google', () => {
     test('a permanent gRPC failure that is not a credential problem is emitted terminal', () => {
         const src = read('electron/audio/GoogleSTT.ts');
-        assert.match(src, /: isPermanent\s*\? Object\.assign\(err instanceof Error \? err : new Error\(String\(\(err as any\)\?\.message \?\? err\)\), \{ terminal: true \}\)\s*: err,/);
+        assert.match(src, /: isPermanent(?: \|\| exhausted)?\s*\? Object\.assign\(err instanceof Error \? err : new Error\(String\(\(err as any\)\?\.message \?\? err\)\), \{ terminal: true \}\)\s*: err,/);
         // PERMISSION_DENIED (7) is in the permanent set the terminal flag follows.
         assert.match(src, /PERMANENT_GRPC_CODES = new Set\(\[3, 7, 16\]\)/);
     });

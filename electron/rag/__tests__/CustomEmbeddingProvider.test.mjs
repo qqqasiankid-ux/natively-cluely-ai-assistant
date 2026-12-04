@@ -20,7 +20,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const load = p => import(pathToFileURL(path.resolve(__dirname, '../../../dist-electron/electron/rag', p)).href);
-const { CustomEmbeddingProvider, normalizeCustomBaseUrl } = await load('providers/CustomEmbeddingProvider.js');
+const providerModule = await load('providers/CustomEmbeddingProvider.js');
+const { CustomEmbeddingProvider, normalizeCustomBaseUrl, customBaseUrlRefusal } = providerModule;
 
 const DIMS = 1024;
 const vec = seed => Array.from({ length: DIMS }, (_, i) => (i === 0 ? seed : 0.02));
@@ -234,5 +235,96 @@ describe('errors', () => {
   test('isAvailable() is false with no base URL configured', async () => {
     const p = new CustomEmbeddingProvider({ baseUrl: '', model: 'm', dimensions: 768 });
     assert.equal(await p.isAvailable(), false);
+  });
+});
+
+// SECURITY: this endpoint carries chunk TEXT and the Bearer key. A scheme-less
+// `host:port` used to become http://host:port whatever the host was, so a typo
+// away from LM Studio sent both in cleartext to a remote machine.
+describe('cleartext policy: http only for this machine / local network', () => {
+  const LOCAL = [
+    ['localhost:1234', 'http://localhost:1234/v1'],
+    ['localhost', 'http://localhost/v1'],
+    ['127.0.0.1:8080', 'http://127.0.0.1:8080/v1'],
+    ['[::1]:8080', 'http://[::1]:8080/v1'],
+    ['10.1.2.3:8080', 'http://10.1.2.3:8080/v1'],
+    ['192.168.1.5', 'http://192.168.1.5/v1'],
+    ['172.16.0.1:9', 'http://172.16.0.1:9/v1'],
+    ['172.31.255.1:9/proxy/v1', 'http://172.31.255.1:9/proxy/v1'],
+    ['my-mac.local:1234', 'http://my-mac.local:1234/v1'],
+    ['http://localhost:1234', 'http://localhost:1234/v1'],
+    ['http://192.168.1.50:8080/v1', 'http://192.168.1.50:8080/v1'],
+    ['http://my-mac.local/v1', 'http://my-mac.local/v1'],
+  ];
+  const REMOTE_DEFAULTS_TO_HTTPS = [
+    ['172.32.0.1:9', 'https://172.32.0.1:9/v1'],           // just outside 172.16/12
+    ['203.0.113.7:8080', 'https://203.0.113.7:8080/v1'],   // public IP
+    ['embed.example.com', 'https://embed.example.com/v1'],
+    ['embed.example.com:8443', 'https://embed.example.com:8443/v1'],
+    ['embed.example.com:8443/proxy/v1', 'https://embed.example.com:8443/proxy/v1'],
+    ['10.proxy.example.com', 'https://10.proxy.example.com/v1'],   // DNS name, not a 10.x literal
+    ['127.0.0.1.nip.io:80', 'https://127.0.0.1.nip.io:80/v1'],
+    ['https://embed.example.com/v1', 'https://embed.example.com/v1'],
+  ];
+  const REMOTE_CLEARTEXT_REFUSED = [
+    'http://embed.example.com/v1',
+    'HTTP://Embed.Example.com:8080',
+    'http://203.0.113.7:8080/v1',
+    'http://172.32.0.1/v1',
+    'http://10.proxy.example.com/v1',
+    'http://127.0.0.1.nip.io/v1',
+    'http://evil.local.example.com/v1',
+  ];
+
+  for (const [input, want] of [...LOCAL, ...REMOTE_DEFAULTS_TO_HTTPS]) {
+    test(`${input} -> ${want}`, () => {
+      assert.equal(normalizeCustomBaseUrl(input), want);
+      assert.equal(customBaseUrlRefusal(input), null);
+    });
+  }
+
+  for (const input of REMOTE_CLEARTEXT_REFUSED) {
+    test(`explicit cleartext to a remote host is refused: ${input}`, () => {
+      assert.equal(normalizeCustomBaseUrl(input), null);
+      assert.match(customBaseUrlRefusal(input), /https/i);
+    });
+  }
+
+  test('a refused URL carries a refusal reason; plain garbage and blank do not', () => {
+    assert.equal(customBaseUrlRefusal('not a url at all'), null);
+    assert.equal(customBaseUrlRefusal(''), null);
+    assert.equal(customBaseUrlRefusal('ftp://embed.example.com'), null);
+  });
+
+  test('the provider refuses before any request: no text, no key on the wire', async () => {
+    const realFetch = globalThis.fetch;
+    const calls = [];
+    globalThis.fetch = async (...a) => { calls.push(a); throw new Error('must not be called'); };
+    try {
+      const p = new CustomEmbeddingProvider({
+        baseUrl: 'http://embed.example.com/v1', model: 'm', dimensions: 768, apiKey: 'sk-secret',
+      });
+      const err = await p.embed('confidential chunk').catch(e => e);
+      assert.match(err.message, /https/i);
+      assert.equal(err.retryable, false);
+      assert.ok(!err.message.includes('sk-secret'));
+      assert.equal(await p.isAvailable(), false);
+      assert.equal(calls.length, 0);
+    } finally { globalThis.fetch = realFetch; }
+  });
+
+  test('a scheme-less remote host is sent over https', async () => {
+    const realFetch = globalThis.fetch;
+    const calls = [];
+    globalThis.fetch = async (url, init) => {
+      calls.push({ url, init });
+      return new Response(JSON.stringify({ data: [{ index: 0, embedding: new Array(768).fill(0.1) }] }), { status: 200 });
+    };
+    try {
+      const p = new CustomEmbeddingProvider({ baseUrl: 'embed.example.com:8443', model: 'm', dimensions: 768, apiKey: 'k' });
+      await p.embed('x');
+      assert.equal(calls.length, 1);
+      assert.equal(calls[0].url, 'https://embed.example.com:8443/v1/embeddings');
+    } finally { globalThis.fetch = realFetch; }
   });
 });

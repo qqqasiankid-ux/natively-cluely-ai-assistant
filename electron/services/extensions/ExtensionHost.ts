@@ -51,12 +51,15 @@ export interface ExtensionHostTimeouts {
   initMs: number;
   rerankMs: number;
   disposeMs: number;
+  /** Whole brokered fetch(), redirects and body read included. */
+  brokeredFetchMs: number;
 }
 
 export const DEFAULT_TIMEOUTS: ExtensionHostTimeouts = {
   initMs: DEFAULT_INIT_TIMEOUT_MS,
   rerankMs: DEFAULT_RERANK_TIMEOUT_MS,
   disposeMs: DEFAULT_DISPOSE_TIMEOUT_MS,
+  brokeredFetchMs: 60_000,
 };
 
 export interface ExtensionHostOptions {
@@ -580,7 +583,10 @@ class UtilityProcessExtensionHost implements ExtensionHost {
     };
 
     let current = approve(payload.url);
-    let init: RequestInit = { ...(payload.init as RequestInit | undefined) };
+    // The extension's own signal cannot cross the process boundary; without this
+    // a silent server pins the socket and the pending broker reply indefinitely.
+    const signal = AbortSignal.timeout(this.timeouts.brokeredFetchMs);
+    let init: RequestInit = { ...(payload.init as RequestInit | undefined), signal };
     let response: Response;
     // Bounded: a redirect loop must not spin the main process.
     for (let hop = 0; ; hop++) {

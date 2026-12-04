@@ -35,6 +35,7 @@ import { AGENTROUTER_REFERRAL_URL, FLUXION_REFERRAL_URL } from '../../lib/partne
 import { isKnownFastModel } from '../../lib/fastModelHint.mjs';
 import { compareCredentialStores, credentialStoreName, describeResolveFailure, formatSavedAt } from '../../lib/credentialStoresConflict.mjs';
 import { LiquidGlassBadge } from '../../ui-components/LiquidGlassBadge';
+import { brandOrNeutral } from '../../lib/brandLabel.ts';
 
 /* ═══════════════════════════════════════════════════════════════════════════
    AI Providers design system — a locally-scoped token block, PI-style.
@@ -1592,10 +1593,6 @@ export const CLOUD_PROVIDERS = [
     // A gateway, not a vendor: its model list is opt-in (isOptInModelProvider),
     // and ONE key here also backs OpenRouter embeddings and reranking.
     { id: 'openrouter' as const, name: 'OpenRouter', placeholder: 'sk-or-v1-...', url: 'https://openrouter.ai/keys' },
-    // A gateway like AgentRouter: one key fronts four wire protocols, chosen per
-    // model from its catalogue. NOT opt-in. Key format and Console URL from the
-    // inference docs (read 2026-11-19).
-    { id: 'opencode' as const, name: 'OpenCode', placeholder: 'oc_sk_...', url: 'https://opencode.ai/console' },
 ];
 export type CloudProviderId = (typeof CLOUD_PROVIDERS)[number]['id'];
 
@@ -1892,7 +1889,7 @@ export const AipVisionDetail: React.FC<{
     const t = useT();
     const motionReady = useVisionRowMotion(open);
     const choices: Array<{ value: VisionSetting; label: string; title: string }> = [
-        { value: 'auto', label: t('Auto'), title: t('Let Natively work it out') },
+        { value: 'auto', label: t('Auto'), title: t('Let ' + brandOrNeutral('Natively') + ' work it out') },
         { value: 'on', label: t('On'), title: t('Always send this model screenshots') },
         { value: 'off', label: t('Off'), title: t('Never send this model screenshots') },
     ];
@@ -3386,11 +3383,6 @@ export const AIProvidersSettings: React.FC<AIProvidersSettingsProps> = ({
     const [openrouterApiKey, setOpenrouterApiKey] = useState('');
     const [fluxionApiKey, setFluxionApiKey] = useState('');
     const [agentrouterApiKey, setAgentrouterApiKey] = useState('');
-    // OpenCode — one key, four wire protocols. `opencodeModels` holds the
-    // prefixed catalogue ids the saved key can reach; the per-model protocol
-    // metadata is persisted main-side where the adapters read it.
-    const [opencodeApiKey, setOpencodeApiKey] = useState('');
-    const [opencodeModels, setOpencodeModels] = useState<string[]>([]);
     /**
      * Which wire protocol the user's Fluxion key speaks, which is a property
      * of the KEY'S GROUP and is not discoverable from the key itself. Held in
@@ -3453,7 +3445,6 @@ export const AIProvidersSettings: React.FC<AIProvidersSettingsProps> = ({
         openrouter: [openrouterApiKey, setOpenrouterApiKey],
         fluxion: [fluxionApiKey, setFluxionApiKey],
         agentrouter: [agentrouterApiKey, setAgentrouterApiKey],
-        opencode: [opencodeApiKey, setOpencodeApiKey],
     };
 
     // --- LiteLLM proxy (OpenAI-compatible gateway: baseURL + optional virtual key) ---
@@ -3506,8 +3497,8 @@ export const AIProvidersSettings: React.FC<AIProvidersSettingsProps> = ({
     const keyWriteFailureText = (result: { error?: string; message?: string } | undefined, action: 'save' | 'remove'): string =>
         result?.error === 'credential_store_degraded'
             ? (action === 'save'
-                ? t('Could not save the key: your credential store is unavailable this session. Restart Natively and try again.')
-                : t('Could not remove the key: your credential store is unavailable this session. Restart Natively and try again.'))
+                ? t('Could not save the key: your credential store is unavailable this session. Restart ' + brandOrNeutral('Natively') + ' and try again.')
+                : t('Could not remove the key: your credential store is unavailable this session. Restart ' + brandOrNeutral('Natively') + ' and try again.'))
             : (result?.message || result?.error || (action === 'save' ? t('Could not save the key.') : t('Could not remove the key.')));
 
     // --- Custom Providers ---
@@ -3844,7 +3835,6 @@ export const AIProvidersSettings: React.FC<AIProvidersSettingsProps> = ({
                         litellm: creds.hasLitellmBaseURL || false,
                         // Base URL, not key: a stock 9Router runs keyless.
                         ninerouter: (creds as any).hasNinerouterBaseURL || false,
-                        opencode: (creds as any).hasOpencodeKey || false,
                         natively: creds.hasNativelyKey || false
                     });
                     setActiveSttProvider((creds as any).sttProvider || 'none');
@@ -3890,8 +3880,6 @@ export const AIProvidersSettings: React.FC<AIProvidersSettingsProps> = ({
                     if (creds.litellmPreferredModel) pm.litellm = creds.litellmPreferredModel;
                     // Already prefixed on disk (`ninerouter/<alias>/<model>`), same rule.
                     if ((creds as any).ninerouterPreferredModel) pm.ninerouter = (creds as any).ninerouterPreferredModel;
-                    // Already prefixed on disk (`opencode/<model>`), same rule.
-                    if ((creds as any).opencodePreferredModel) pm.opencode = (creds as any).opencodePreferredModel;
                     setDisabledProviders(Array.isArray(creds.disabledProviders) ? creds.disabledProviders : []);
                     setCloudEnabledModelsState(creds.cloudEnabledModels || {});
                     window.electronAPI?.getCloudFetchedModels?.()
@@ -4037,9 +4025,6 @@ export const AIProvidersSettings: React.FC<AIProvidersSettingsProps> = ({
         // `ninerouterModels`, so the prefix is added here and the allow-list
         // stores the same `ninerouter/<id>` ids modelAvailable() compares.
         if (provider === 'ninerouter') ninerouterModels.forEach(m => push(`ninerouter/${m}`, gatewayModelLabel(m)));
-        // OpenCode, same shape: `opencodeModels` holds PREFIXED ids (the IPC
-        // returns them that way), so only the label needs stripping.
-        if (provider === 'opencode') opencodeModels.forEach(m => push(m, gatewayModelLabel(m)));
         // Antigravity is the same shape of problem as LiteLLM: no preset table, and
         // `cloudFetchedModels` is written only from getCloudFetchedModels(), which
         // covers the key-backed providers and never the OAuth ones. Without this the
@@ -4070,9 +4055,9 @@ export const AIProvidersSettings: React.FC<AIProvidersSettingsProps> = ({
         // prettifyModelId — which would render `litellm/openai/gpt-4o` as
         // "Litellm/Openai/Gpt 4o".
         (cloudEnabledModels[provider] || []).forEach(id =>
-            push(id, (provider === 'litellm' || provider === 'ninerouter' || provider === 'opencode') ? gatewayModelLabel(id) : prettifyModelId(id)));
+            push(id, (provider === 'litellm' || provider === 'ninerouter') ? gatewayModelLabel(id) : prettifyModelId(id)));
         return out;
-    }, [cloudFetchedModels, cloudEnabledModels, litellmModels, ninerouterModels, opencodeModels, antigravityModels, codexModelCatalog, codexCliConfig.model, t]);
+    }, [cloudFetchedModels, cloudEnabledModels, litellmModels, ninerouterModels, antigravityModels, codexModelCatalog, codexCliConfig.model, t]);
 
     /**
      * The Background Model picker's options: Auto, plus only the models the fast
@@ -4088,7 +4073,7 @@ export const AIProvidersSettings: React.FC<AIProvidersSettingsProps> = ({
         const opts: { id: string; name: string }[] = [];
 
         if (hasStoredKey.natively && isProviderEnabled('natively')) {
-            opts.push({ id: 'natively', name: 'Natively API' });
+            opts.push({ id: 'natively', name: brandOrNeutral('Natively API', 'Managed API') });
         }
 
         for (const [prov, cfg] of Object.entries(STANDARD_CLOUD_MODELS)) {
@@ -4149,14 +4134,6 @@ export const AIProvidersSettings: React.FC<AIProvidersSettingsProps> = ({
                 const id = `ninerouter/${model}`;
                 if (!isModelEnabled('ninerouter', id)) return;
                 opts.push({ id, name: `${gatewayModelLabel(model)} (9Router)` });
-            });
-        }
-        if (hasStoredKey.opencode && isProviderEnabled('opencode')) {
-            // Same allow-list gate. `opencodeModels` is already prefixed.
-            opencodeModels.forEach(model => {
-                if (!isModelEnabled('opencode', model)) return;
-                if (opts.some(o => o.id === model)) return; // presets already added above
-                opts.push({ id: model, name: `${gatewayModelLabel(model)} (OpenCode)` });
             });
         }
         if (isProviderEnabled('custom')) {
@@ -4253,26 +4230,6 @@ export const AIProvidersSettings: React.FC<AIProvidersSettingsProps> = ({
             });
         return () => { cancelled = true; };
     }, [hasStoredKey.ninerouter, ninerouterBaseURL]);
-
-    // Same rule for OpenCode: load its ids only while configured, so the
-    // active-model selector cannot offer stale `opencode/...` choices after the
-    // key is removed. Keyed on the stored key presence only — the catalogue is
-    // scoped to the key's workspace, and removing the key clears it main-side.
-    useEffect(() => {
-        let cancelled = false;
-        if (!hasStoredKey.opencode) {
-            setOpencodeModels([]);
-            return;
-        }
-        window.electronAPI?.getAvailableOpencodeModels?.()
-            .then((models) => {
-                if (!cancelled) setOpencodeModels(Array.isArray(models) ? models.filter(Boolean) : []);
-            })
-            .catch(() => {
-                if (!cancelled) setOpencodeModels([]);
-            });
-        return () => { cancelled = true; };
-    }, [hasStoredKey.opencode]);
 
     // Switch a whole provider off/on. The credential is left untouched — this is
     // the difference between "I'm not using this right now" and "delete my key".
@@ -4950,14 +4907,6 @@ export const AIProvidersSettings: React.FC<AIProvidersSettingsProps> = ({
                 if (detected) setFluxionProtocol(detected);
             }
             if (provider === 'agentrouter') result = await window.electronAPI.setAgentRouterApiKey(key);
-            if (provider === 'opencode') {
-                result = await window.electronAPI.setOpencodeApiKey(key);
-                // The save also fetches the catalogue; adopt it here rather than
-                // paying a second round-trip (and so the model list is populated
-                // the moment the key lands).
-                const saved = result as { models?: string[] };
-                if (Array.isArray(saved?.models)) setOpencodeModels(saved.models);
-            }
 
             if (result && result.success) {
                 // The save may have just switched OpenRouter reranking on; the
@@ -5165,13 +5114,6 @@ export const AIProvidersSettings: React.FC<AIProvidersSettingsProps> = ({
             if (provider === 'openrouter') result = await window.electronAPI.setOpenrouterApiKey('');
             if (provider === 'fluxion') result = await window.electronAPI.setFluxionConfig({ apiKey: '' });
             if (provider === 'agentrouter') result = await window.electronAPI.setAgentRouterApiKey('');
-
-            if (provider === 'opencode') {
-                result = await window.electronAPI.setOpencodeApiKey('');
-                // Clearing the key clears the catalogue main-side; mirror it
-                // here so the card cannot keep rendering models it no longer has.
-                setOpencodeModels([]);
-            }
 
             if (result && result.success) {
                 setHasStoredKey(prev => ({ ...prev, [provider]: false }));
@@ -5443,7 +5385,7 @@ export const AIProvidersSettings: React.FC<AIProvidersSettingsProps> = ({
             <div className="aip-card p-5 flex items-center justify-between gap-4">
                     <div className="min-w-0">
                         <label className="block mb-0 aip-row-title">{t('Background Model')}</label>
-                        <p className="text-xs aip-muted mt-0.5">{t("Auto Answer's checks, quick decisions and Fast Response Mode.")}</p>
+                        <p className="text-xs aip-muted mt-0.5">{t('Runs Auto Answer, quick decisions and Fast Response Mode.')}</p>
                         {/* Advisory only: a big pick silently re-creates the latency
                             problem the measured judge ladder exists to avoid, but a
                             hard filter would need a hand-maintained list that goes
@@ -6037,12 +5979,12 @@ export const AIProvidersSettings: React.FC<AIProvidersSettingsProps> = ({
                             ? t('Codex CLI login expired — run `codex` to refresh, or sign in above.')
                             : codexOauthStatus.cliLogin === 'api-key'
                                 ? t('Your Codex CLI is logged in with an API key, which Codex here cannot use — sign in with ChatGPT here, or run `codex login` with your ChatGPT account.')
-                                : t('Or run `codex login` in a terminal — Natively can use that ChatGPT login too.')}
+                                : t('Or run `codex login` in a terminal — ' + brandOrNeutral('Natively') + ' can use that ChatGPT login too.')}
                     </p>
                 )}
                 {codexOauthStatus.signedIn && codexOauthStatus.source === 'codex-cli' && (
                     <p className="text-xs aip-muted">
-                        {t('Natively uses this login read-only. When it expires, run any `codex` command to refresh it.')}
+                        {t(brandOrNeutral('Natively') + ' uses this login read-only. When it expires, run any `codex` command to refresh it.')}
                     </p>
                 )}
 
@@ -6448,7 +6390,7 @@ export const AIProvidersSettings: React.FC<AIProvidersSettingsProps> = ({
                                         {selected
                                             ? t('Applies to the model you set as default here.')
                                             : t('Set a default model above to match these options to it.')}{' '}
-                                        {t('Natively defaults to the fastest setting. Raise it when an answer needs more reasoning, or pick Auto to let the model choose.')}
+                                        {t(brandOrNeutral('Natively') + ' defaults to the fastest setting. Raise it when an answer needs more reasoning, or pick Auto to let the model choose.')}
                                     </p>
                                 </div>
                             );
@@ -6656,7 +6598,7 @@ export const AIProvidersSettings: React.FC<AIProvidersSettingsProps> = ({
                                 Telling that user nothing is installed sends them
                                 to fix something that is not broken. */}
                             <div className="text-xs aip-muted">
-                                {t('No model here can generate text yet. Embedding models, such as the one Natively uses for retrieval, cannot chat. Run `ollama pull qwen2.5:3b` to add one.')}
+                                {t('No model here can generate text yet. Embedding models, such as the one ' + brandOrNeutral('Natively') + ' uses for retrieval, cannot chat. Run `ollama pull qwen2.5:3b` to add one.')}
                             </div>
                         </div>
                     )}

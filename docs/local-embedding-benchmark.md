@@ -1,4 +1,4 @@
-# Local embedding model bake-off — Natively
+# Local embedding model bake-off — Vexl
 
 Investigation, size/license screening, standalone sanity, the matched retrieval
 head-to-head, the cross-file track, the reranker track and the live-session
@@ -77,7 +77,7 @@ introducing a parallel mechanism.
 
 ---
 
-## 2. Reference-file formats Natively actually accepts
+## 2. Reference-file formats Vexl actually accepts
 
 Read from `SAFE_DOCUMENT_EXTENSIONS`, which is the single source of truth for
 both the UI dialog and the backend gate. **This corrects a premise carried over
@@ -99,7 +99,7 @@ from the previous benchmark.**
 image type (`.jpg`, `.jpeg`, `.png`, `.webp`, `.gif`).
 
 The brief stated `.rtf`, `.doc` and `.odt` "were explicitly present in the
-previous Natively benchmark". They are **not** in Natively's allowlist. A file
+previous Vexl benchmark". They are **not** in Vexl's allowlist. A file
 with any of those extensions is rejected at `SafeDocumentTextExtractor.ts:244`
 with `unsupported file type`, before any parser runs. They are therefore out of
 scope for this benchmark, and the format track below covers only formats a real
@@ -150,7 +150,7 @@ All eight downloaded at a pinned commit, never `main`. Every revision was
 verified against the Hugging Face API after being written into the registry.
 `INSTALLED SIZE` is the bytes actually written for that candidate — config +
 tokenizer + the single q8 ONNX — not the repository size, which also carries
-fp32/fp16/bnb4/q4/uint8 siblings Natively would never copy.
+fp32/fp16/bnb4/q4/uint8 siblings Vexl would never copy.
 
 | key | repo | revision | license | dim | ctx | installed | ≤500 MiB |
 | --- | --- | --- | --- | ---: | ---: | ---: | --- |
@@ -267,7 +267,7 @@ Run through **the real compiled worker**
 (`dist-electron/electron/rag/providers/localEmbeddingWorker.js`) over the real
 `worker_threads` protocol under Electron's node, so the ONNX Runtime ABI matches
 the app's. Deliberately not a hand-rolled transformers.js script: that would
-prove nothing about whether Natively can load the model.
+prove nothing about whether Vexl can load the model.
 
 ```
 ELECTRON_RUN_AS_NODE=1 npx electron scripts/embedding-experiment-sanity.mjs
@@ -293,7 +293,7 @@ unload/reload returning the same vector.
 
 Raw results: `results/local-embedding-sanity.json`.
 
-**No round-1 candidate is BLOCKED.** Every one loads in Natively's real runtime
+**No round-1 candidate is BLOCKED.** Every one loads in Vexl's real runtime
 with no new dependency, no custom code and no unsupported operator — including
 `nomic-v1.5`, whose `nomic_bert` architecture needs `trust_remote_code` in
 Python but is a plain exported graph in ONNX.
@@ -309,7 +309,7 @@ Python but is a plain exported graph in ONNX.
 | **gte-large** | **FAIL** | 1024 | 672 | 40 | 41 | 4.5 | 0.9925 |
 
 `gte-large` fails exactly one check — `longInput` — and that single failure is
-disqualifying for Natively: see §8b for the diagnosis
+disqualifying for Vexl: see §8b for the diagnosis
 (`model_max_length: 1e30`). Everything else about it is healthy, which is
 precisely why a benchmark that only embedded short probes would have passed it.
 
@@ -391,11 +391,11 @@ interval spanning zero is reported as within noise, never as a win.
 
 **Arctic XS does not beat MiniLM here.** §4 proposed it as "the ultra-small
 replacement for MiniLM" on the strength of its card's MTEB retrieval comparison.
-On Natively's own corpus, through Natively's own chunker, it is −0.0139 R@10
+On Vexl's own corpus, through Vexl's own chunker, it is −0.0139 R@10
 with an interval spanning zero — indistinguishable from the incumbent, and the
 worst absolute score in the field. Arctic S, one size up, *is* a real
 improvement (+0.0437). This is exactly the gap between a public leaderboard
-number and a Natively retrieval result that §21 warns against.
+number and a Vexl retrieval result that §21 warns against.
 
 **Size does not predict quality above ~33 MiB.** The two largest candidates
 (`nomic-v1.5` 131.6 MiB, `arctic-m` 105.7 MiB) are both beaten by `e5-small-v2`
@@ -442,13 +442,13 @@ The brief cites `all-MiniLM-L6-v2` at R@10 = 0.443 from the previous harness.
 The fresh measurement here is **0.2127**. That is not a regression — it is a
 different measurement:
 
-- The old harness swept **five chunk sizes and three overlaps**; Natively's
+- The old harness swept **five chunk sizes and three overlaps**; Vexl's
   production chunker has **no overlap**, so a fact appears in one chunk rather
   than several, and recall is structurally lower.
 - The old harness scored **span overlap** (any chunk touching the span);
   this scores **evidence containment**.
 - The old harness's MiniLM was almost certainly sentence-transformers **fp32**;
-  Natively runs transformers.js **q8**.
+  Vexl runs transformers.js **q8**.
 
 §21 asks for a freshly measured baseline through the same code path, which is
 what the delta column above uses. The historical 0.443 is reported here only to
@@ -473,7 +473,7 @@ A single R@10 hides real disagreement — the ranking changes by category.
 **Code retrieval is where the incumbent is weakest.** MiniLM manages 0.1714 on
 the code track; `multilingual-e5-small` more than doubles it at 0.3714 and three
 other candidates exceed 0.32. Given the brief's note that code and developer
-material "matters disproportionately for Natively", this is the single largest
+material "matters disproportionately for Vexl", this is the single largest
 practical gap found.
 
 **Long documents are the one track where MiniLM is competitive** (0.2100, beaten
@@ -568,14 +568,14 @@ add fails. Compare the same field across the repos actually used here:
 | **`gte-large`** | **1e+30** | **throws** |
 
 This is a **packaging defect in that repository, not a property of GTE** — the
-small sibling is correctly configured and passed. It matters for Natively
+small sibling is correctly configured and passed. It matters for Vexl
 specifically because the chunker's hard cap is 1000 tokens and **17 of the 872
 corpus chunks exceed 512**, so indexing dies on roughly 2% of a real corpus.
 Any future model adoption should validate `model_max_length` before shipping,
 or truncate explicitly rather than trusting the repo.
 
-**The three 335M/1024-dim models exceed Natively's per-batch embed timeout.**
-At Natively's batch of 16, `arctic-l`, `bge-large-en` and `e5-large-v2` all hit:
+**The three 335M/1024-dim models exceed Vexl's per-batch embed timeout.**
+At Vexl's batch of 16, `arctic-l`, `bge-large-en` and `e5-large-v2` all hit:
 
 ```
 [LocalEmbeddingProvider] Worker request 2 timed out after 30000ms
@@ -593,7 +593,7 @@ Adopting any of them means making the embed batch size per-model, not global.
 
 ### Results — does more width actually buy anything?
 
-Ranked by **reranked R@10**, the stack Natively actually ships:
+Ranked by **reranked R@10**, the stack Vexl actually ships:
 
 | model | MiB | dim | dense R@10 | **reranked R@10** | unrecoverable | q p95 | ingest batch |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -622,7 +622,7 @@ paired delta in the benchmark) but falls to 4th once the reranker runs.
 
 Ten times the disk and seven times the latency, for **+0.0166 reranked R@10** —
 a difference smaller than the gap between adjacent models in the small tier, and
-one that requires abandoning Natively's ingest batch size to obtain.
+one that requires abandoning Vexl's ingest batch size to obtain.
 
 **`multilingual-e5-base` is the strongest of the large tier**, not the 1024-dim
 models: it ties `e5-large-v2`'s best-in-benchmark 0.4333 while keeping **batch
@@ -687,18 +687,18 @@ They are different measurements of different things:
 | --- | --- | --- |
 | purpose | which **cloud** model to ship as default | which **local** model ≤500 MiB |
 | incumbent compared against | `gemini-embedding-2` (3072d, cloud) | `Xenova/all-MiniLM-L6-v2` (bundled) |
-| chunking | `naiv-1024-10` — naive 1024-token windows, **10% overlap** | Natively `semanticChunker` v4, boundary-driven, **no overlap** |
+| chunking | `naiv-1024-10` — naive 1024-token windows, **10% overlap** | Vexl `semanticChunker` v4, boundary-driven, **no overlap** |
 | relevance rule | character-**span overlap** | evidence **containment** (fact text or ≥40-char sentence) |
-| MiniLM runtime | Python / sentence-transformers (fp32) | transformers.js **q8** in Natively's ONNX worker |
+| MiniLM runtime | Python / sentence-transformers (fp32) | transformers.js **q8** in Vexl's ONNX worker |
 | reranker | Voyage **rerank-2.5** (cloud, paid) | `ms-marco-MiniLM-L-6-v2` q8 (bundled, local) |
 | corpus | 79 files, 660 queries | 59 files → 872 chunks, 503 scorable queries |
-| runner | standalone Python | Natively's real chunker + provider + sqlite-vec |
+| runner | standalone Python | Vexl's real chunker + provider + sqlite-vec |
 
 The two structural causes of the gap are both mechanical: **overlap** (a fact
 straddling a boundary appears in two windows there and one chunk here) and the
 **stricter relevance rule**. The earlier harness also measured MiniLM at its own
 best configuration, `naiv-4096-10`, where it reached **0.505** — further still
-from anything measurable on Natively's production chunker, which has no 4096-token
+from anything measurable on Vexl's production chunker, which has no 4096-token
 setting.
 
 The brief's §21 asks for a *freshly measured* baseline through the same code
@@ -724,7 +724,7 @@ embedding (§8).
 
 ---
 
-## 9. Live session — what actually happened inside Natively
+## 9. Live session — what actually happened inside Vexl
 
 `scripts/embedding-live-session.mjs` launches the **real Electron app** against
 an isolated throwaway `userData`, attaches over CDP, and drives the real E2E IPC
@@ -911,7 +911,7 @@ MiniLM mislabelled as a candidate. Every returned snippet carries a numeric
 reached only the lexical path).
 
 What this track does and does not show. It proves each model **works inside
-Natively end to end**: upload, parse, chunk, embed, persist, retrieve. It does
+Vexl end to end**: upload, parse, chunk, embed, persist, retrieve. It does
 **not** rank models against each other. Six small files and three direct
 questions are easy enough that every model gets them right; the quality ranking
 comes from §8's 503-query benchmark, not from here.
@@ -1037,7 +1037,7 @@ also fails any run in which a non-`local` provider is selected at any point.
 
 ---
 
-## 9e. e5 vs MiniLM inside a real Natively session (503 questions, full corpus)
+## 9e. e5 vs MiniLM inside a real Vexl session (503 questions, full corpus)
 
 The per-model live check (§9c) proves each model works but cannot rank them:
 its fixture is too easy. This track uploads the **whole benchmark corpus** (59
@@ -1086,7 +1086,7 @@ By track (hit@3):
 
 **Inside the real app, the gap is far smaller than the offline benchmark
 suggested.** Offline, pure dense retrieval put `multilingual-e5-base` +0.1074
-R@10 ahead of MiniLM (§8). Through Natively's full retrieval stack, where
+R@10 ahead of MiniLM (§8). Through Vexl's full retrieval stack, where
 lexical scoring, the reranker and the token budget all shape the evidence, the
 top-3 gain is +0.022 and within noise. The embedding model is one input among
 several, and the others damp it.
@@ -1189,7 +1189,7 @@ these sessions.
 
 ---
 
-## 10. Interaction with Natively's real reranker
+## 10. Interaction with Vexl's real reranker
 
 The reranker is the **real bundled cross-encoder**: `getLocalReranker()` →
 `Xenova/ms-marco-MiniLM-L-6-v2` q8. Not `models/Xenova/bge-reranker-base` at the
@@ -1223,7 +1223,7 @@ relevant anywhere in the 30-chunk pool, so no reranker could help.
 **`e5-small-v2` is the best model after reranking** (0.4167), overtaking
 `multilingual-e5-small` — which gains nothing from the reranker because its
 dense ordering is already close to what the cross-encoder would produce
-(4 rescued, 4 lost, net zero). On the full stack Natively actually ships, the
+(4 rescued, 4 lost, net zero). On the full stack Vexl actually ships, the
 33.1 MiB model wins.
 
 **`arctic-xs` is the clearest reject in the whole benchmark.** It is not merely
@@ -1266,7 +1266,7 @@ Deliberately three, not one — the ranking changes by axis.
 **Not `arctic-xs`**, which the brief proposed for this slot. Arctic XS is
 −0.0139 R@10 against MiniLM with an interval spanning zero: indistinguishable
 from the incumbent, and last in the field. Its card's MTEB comparison does not
-survive contact with Natively's corpus and chunker.
+survive contact with Vexl's corpus and chunker.
 
 `arctic-s` is +0.0437 R@10 (CI [0.0080, 0.0775], significant), costs 33.1 MiB
 against MiniLM's 22.6 MiB, and holds query p95 at 8 ms against 4 ms. If the
@@ -1286,7 +1286,7 @@ It beats both 768-dim candidates while being a quarter of their size and a third
 of their latency. For a bundled default this is the strongest
 quality-per-megabyte in the set.
 
-**And it is the best model on the full stack Natively actually ships.** After
+**And it is the best model on the full stack Vexl actually ships.** After
 the real cross-encoder it reaches **0.4167** — the highest reranked score in the
 benchmark, ahead of `multilingual-e5-small` — with the second-lowest
 unrecoverable rate (51.7%). If only one model is adopted, this is the one.
@@ -1313,7 +1313,7 @@ at the thing its name promises. **n=15 cannot distinguish those two
 explanations**, and 0.5333 vs 0.2667 on 15 queries is 8 correct versus 4.
 
 So no multilingual recommendation is made. Committing 282 MiB of installer on
-the back of 15 queries would be exactly the "public leaderboard ≠ Natively
+the back of 15 queries would be exactly the "public leaderboard ≠ Vexl
 retrieval" error this benchmark caught with `arctic-xs`.
 
 **What to do instead:** if multilingual reference material matters, build a
@@ -1324,7 +1324,7 @@ three; only same-language was measured here). Until then, note that
 `multilingual-e5-small` costs 129.1 MiB and delivers **exactly the incumbent's
 reranked score** (0.3667 vs 0.3667) — it is not a cheap multilingual win.
 
-### Best overall practical candidate — depends on the axis Natively weights
+### Best overall practical candidate — depends on the axis Vexl weights
 
 There is no single winner, and saying otherwise would misrepresent the data:
 
@@ -1345,12 +1345,12 @@ There is no single winner, and saying otherwise would misrepresent the data:
 If forced to a single answer: **`e5-small-v2`**, and round 2 strengthens rather
 than weakens that. The widest models the cap allows buy **+0.0166 reranked R@10
 for 9.7× the disk, 6.8× the query latency, and a forced reduction of the ingest
-batch from 16 to 4**. That is not a trade Natively should take for a bundled
+batch from 16 to 4**. That is not a trade Vexl should take for a bundled
 default. The honest summary of "retry at the highest dimension" is: **width was
 tested to 1024 and it does not pay.**
 
 All are Apache-2.0 or MIT, commercially usable, redistributable, ungated. All
-load in Natively's existing runtime with no new dependency and no custom code.
+load in Vexl's existing runtime with no new dependency and no custom code.
 
 ---
 
@@ -1365,8 +1365,8 @@ any specific language beyond the 15-query multilingual set.
 > on the *same* 60 queries — is in §10's table (e.g. MiniLM: 0.2333 → 0.3667,
 > +0.1334, not 0.3667 − 0.2127).
 
-Sorted by reranked R@10 — the stack Natively ships. **Bold batch** marks a model
-that cannot use Natively's ingest batch of 16.
+Sorted by reranked R@10 — the stack Vexl ships. **Bold batch** marks a model
+that cannot use Vexl's ingest batch of 16.
 
 | Model | Installed MB | Dim | Language | R@10 | Reranked R@10 | p95 query | Ingest batch | Status |
 | --- | ---: | ---: | --- | ---: | ---: | ---: | ---: | --- |
@@ -1394,7 +1394,7 @@ that cannot use Natively's ingest batch of 16.
 | --- | --- | --- |
 | `multilingual-e5-large` | **SIZE FAILURE** | Installed artifact 552.0 MiB > 500 MiB cap. Not benchmarked; its family capped at the 768d base. |
 | `gte-large` | **INTEGRATION FAILURE** | `tokenizer_config.json` declares `model_max_length: 1e30`, so transformers.js never truncates and ONNX throws on any input > 512 tokens. Repo packaging defect — `gte-small` declares 512 and works. Would die on 17 of 872 real chunks. |
-| `arctic-l`, `bge-large-en`, `e5-large-v2` | **RUNTIME FAILURE (partial)** | Exceed `WORKER_EMBED_TIMEOUT_MS` (30 s) at Natively's ingest batch of 16 on real chunks. Complete at batch 4. |
+| `arctic-l`, `bge-large-en`, `e5-large-v2` | **RUNTIME FAILURE (partial)** | Exceed `WORKER_EMBED_TIMEOUT_MS` (30 s) at Vexl's ingest batch of 16 on real chunks. Complete at batch 4. |
 | `nomic-v1.5` | **RUNTIME FAILURE (partial)** | SIGTRAP inside ONNX Runtime during bulk indexing at batch 16; completes at batch 4. |
 | `arctic-xs` | **MODEL QUALITY FAILURE** | −0.0139 vs MiniLM (CI spans zero) and 80% unrecoverable after reranking. Runs perfectly; simply is not better. |
 | `gte-small` | **MODEL QUALITY FAILURE (marginal)** | +0.0239, CI [−0.0099, 0.0557] — within noise. |
@@ -1458,7 +1458,7 @@ batch/timeout refactor is required.
 | query p95 | 4 ms | 19 ms | 4.8× |
 | model load | 157 ms | 744 ms | 4.7× |
 
-The **RSS figure is the one to watch**, not the disk. Natively already runs
+The **RSS figure is the one to watch**, not the disk. Vexl already runs
 concurrent ONNX sessions (Whisper STT, the ms-marco reranker, this embedder),
 and the worker isolation in `LocalEmbeddingProvider` exists because of nine real
 macOS crash reports from exactly that pressure. *(Corrected 2026-09-22: an
@@ -1784,7 +1784,7 @@ ingest batch size must become **per-model**, not global.
   access (the control connect fails with `EPERM`). Scope: provider and worker,
   not the whole app.
 - **Absolute numbers are corpus-specific.** The corpus is authored, not sampled
-  from real Natively usage. The *deltas* are the transferable result; the
+  from real Vexl usage. The *deltas* are the transferable result; the
   absolute R@10 values are not a prediction of production recall.
 - **`nomic-v1.5`'s SIGTRAP was not root-caused**, only bounded (fails at 16,
   survives at 4). The safe batch ceiling between 4 and 16 is unknown — and the
@@ -1975,11 +1975,11 @@ negative control fails 2/4.
 An unsigned `--mac dir --arm64` build through the project's own
 `scripts/package-app.js`, with the afterPack hook ad-hoc signing the bundle.
 
-- `verify-packaged-local-assets.mjs --app Natively.app` passes.
+- `verify-packaged-local-assets.mjs --app Vexl.app` passes.
 - The bundle ships `models/Xenova/` = `ms-marco-MiniLM-L-6-v2` (23 MB) and
   `multilingual-e5-small` (129 MB). **No MiniLM.** All 5 e5-small files match the
   pinned manifest's sha256.
-- **The packaged binary ran the full live-corpus track** (`APP_BINARY=…/Natively`,
+- **The packaged binary ran the full live-corpus track** (`APP_BINARY=…/Vexl`,
   503 questions). The model resolved from `Contents/Resources`, the worker ran
   from `app.asar.unpacked`, and the numbers are identical to the dev tree to four
   decimals: hit@1 0.1491, hit@3 0.2286, answer-anywhere 0.4195, MRR 0.2179,

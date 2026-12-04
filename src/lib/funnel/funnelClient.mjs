@@ -57,7 +57,7 @@ const TRIAL_TOKEN = /^natively_trial_[A-Za-z0-9_.=-]{8,2000}$/;
 export function funnelIdentityHeaders(credentials) {
   const headers = {};
   if (typeof credentials?.trialToken === 'string' && TRIAL_TOKEN.test(credentials.trialToken)) headers['x-trial-token'] = credentials.trialToken;
-  if (typeof credentials?.apiKey === 'string' && API_KEY.test(credentials.apiKey)) headers['x-natively-key'] = credentials.apiKey;
+  if (typeof credentials?.apiKey === 'string' && API_KEY.test(credentials.apiKey)) headers['x-app-key'] = credentials.apiKey;
   return headers;
 }
 

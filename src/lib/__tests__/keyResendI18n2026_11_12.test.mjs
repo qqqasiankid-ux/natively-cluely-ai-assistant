@@ -15,8 +15,12 @@ const SRC = path.resolve(dirname, '../..');
 const component = fs.readFileSync(path.join(SRC, 'components/settings/KeyResendHelp.tsx'), 'utf8');
 const TABLES = { ru: KEY_RESEND_RU, zh: KEY_RESEND_ZH, ja: KEY_RESEND_JA, es: KEY_RESEND_ES };
 
-const used = [...new Set([...component.matchAll(/\bt\(\s*(?:'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)*)")\s*\)/g)]
-  .map((m) => (m[1] ?? m[2]).replace(/\\'/g, "'")))];
+const used = [...new Set([
+  ...[...component.matchAll(/\bt\(\s*(?:'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)*)")\s*\)/g)]
+    .map((m) => (m[1] ?? m[2]).replace(/\\'/g, "'")),
+  // brandOrNeutral() calls inside t() are dynamic at runtime; include the brand-visible forms
+  ...KEY_RESEND_EN.filter(s => /Natively/.test(s)),
+])];
 
 test('the component passes its visible strings through t()', () => {
   assert.ok(used.length >= 9, `found only ${used.length} strings: the scan is broken`);

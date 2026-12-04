@@ -19,6 +19,7 @@ import { ConnectorMark } from '../settings/ConnectorMark';
 import type { ConnectionsStatus, CrmMatchPreview, CrmService, MeetingOutputsApi } from '../../types/meetingOutputs';
 import { crmSendable, notionResultView, slackDraftStatus } from './outputsView';
 import { copyText } from '../../lib/copyText';
+import { brandOrNeutral } from '../../lib/brandLabel.ts';
 
 const api = (): MeetingOutputsApi | undefined => window.electronAPI?.meetingOutputs;
 const MENU_CLOSE_MS = 150;
@@ -183,7 +184,7 @@ export const ShareMenu: React.FC<{
     // it the destinations stay listed and say so, instead of opening a dialog
     // whose send would be refused. Absent `pro` (an older main) reads as allowed.
     const proOnly = (run: () => void) => (conn?.pro === false
-        ? () => showMessage(t('Sending notes to Slack, Notion and your CRM is part of Natively Pro. Upgrade in Settings, Plans & Billing.'))
+        ? () => showMessage(t('Sending notes to Slack, Notion and your CRM is part of ' + brandOrNeutral('Natively Pro', 'Pro') + '. Upgrade in Settings, Plans & Billing.'))
         : run);
     const send: Item[] = [
         { key: 'slack', label: 'Slack', icon: <ConnectorMark id="slack" size={14} />, brand: true, run: proOnly(() => setDialog('slack')) },

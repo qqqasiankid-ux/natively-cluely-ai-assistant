@@ -16,26 +16,28 @@ const SETTINGS = read('src/components/settings/NativelyApiSettings.tsx');
 const HELP = read('src/components/settings/KeyResendHelp.tsx');
 
 test('main process posts the email to /keys/resend and never needs a key', () => {
-  const start = IPC.indexOf("safeHandle('resend-natively-key'");
+  const start = IPC.indexOf("safeHandle('resend-app-key'");
   assert.ok(start > 0, 'handler registered');
-  const h = IPC.slice(start, IPC.indexOf("safeHandle('get-natively-usage'", start));
+  const h = IPC.slice(start, IPC.indexOf("safeHandle('get-app-usage'", start));
   assert.match(h, /\$\{NATIVELY_API_BASE\}\/keys\/resend/);
   assert.match(h, /method: 'POST'/);
   assert.match(h, /JSON\.stringify\(\{ email: address \}\)/);
-  assert.doesNotMatch(h, /getNativelyApiKey|x-natively-key/, 'the person asking has no key yet');
+  assert.doesNotMatch(h, /getNativelyApiKey|x-app-key/, 'the person asking has no key yet');
   assert.match(h, /res\.status === 429\) return \{ ok: false, error: 'rate_limited' \}/);
 });
 
 test('preload exposes it and the renderer type matches', () => {
-  assert.match(PRELOAD, /resendNativelyKey: \(email: string\) => ipcRenderer\.invoke\('resend-natively-key', email\)/);
-  assert.match(PRELOAD, /resendNativelyKey: \(email: string\) => Promise<\{ ok: boolean; message\?: string; error\?: string \}>;/);
-  assert.match(TYPES, /resendNativelyKey: \(email: string\) => Promise<\{ ok: boolean; message\?: string; error\?: string \}>/);
+  assert.match(PRELOAD, /resendKey: \(email: string\) => ipcRenderer\.invoke\('resend-app-key', email\)/);
+  assert.match(PRELOAD, /resendKey: \(email: string\) => Promise<\{ ok: boolean; message\?: string; error\?: string \}>;/);
+  assert.match(TYPES, /resendKey: \(email: string\) => Promise<\{ ok: boolean; message\?: string; error\?: string \}>/);
 });
 
 test('Plans & Billing shows the help only while no key is saved, and only when asked', () => {
   // "Lost your key?" sits in the card's heading row, the pill right under it and
   // above the key field, both gated; the Terms line no longer carries it.
-  const heading = SETTINGS.indexOf('Activate with a Natively API key or a Natively Pro license.');
+  // The heading's product names go through brandOrNeutral (src/lib/brandLabel.ts), so the
+  // source holds the call, not the literal "Natively API" / "Natively Pro".
+  const heading = SETTINGS.indexOf("Activate with a {brandOrNeutral('Natively API', 'Managed API')} key or a {brandOrNeutral('Natively Pro', 'Pro')} license.");
   const link = SETTINGS.search(/\{!isSaved && \(\s*<KeyResendLink ref=\{resendLinkRef\} open=\{resendOpen\}/);
   const pill = SETTINGS.search(/\{!isSaved && \(\s*<KeyResendHelp\s+open=\{resendOpen\}/);
   const field = SETTINGS.indexOf('className="natively-key-input', heading);
@@ -43,7 +45,7 @@ test('Plans & Billing shows the help only while no key is saved, and only when a
   const terms = SETTINGS.slice(SETTINGS.indexOf('By activating, you agree'), SETTINGS.indexOf('By activating, you agree') + 600);
   assert.doesNotMatch(terms, /KeyResend/);
   assert.match(SETTINGS, /const \[resendOpen, setResendOpen\] = useState\(false\)/, 'hidden until asked for');
-  assert.match(HELP, /window\.electronAPI\?\.resendNativelyKey\?\.\(address\)/);
+  assert.match(HELP, /window\.electronAPI\?\.resendKey\?\.\(address\)/);
   // Same message whether or not a key exists: the UI must not claim one was found.
   const shown = [...HELP.matchAll(/\bt\((['"])(.*?)\1\)/g)].map((m) => m[2]);
   assert.ok(shown.length >= 5, 'user-facing strings go through t()');

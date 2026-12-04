@@ -6,14 +6,15 @@
  * the very thing that is broken. See PRIVACY.md "Diagnostic report".
  */
 import React, { useState } from 'react';
+import { brandOrNeutral, neutralizeBrandText } from '../../lib/brandLabel.ts';
 
 type State = 'idle' | 'sending' | 'sent' | 'failed';
 
 const FAILURE_TEXT: Record<string, string> = {
-  network: 'Could not reach Natively to send it. Copy the report and e-mail it to us instead.',
-  unavailable: 'Natively could not take the report just now. Try again later, or copy it and e-mail it to us.',
+  network: 'Could not reach ' + brandOrNeutral('Natively') + ' to send it. Copy the report and e-mail it to us instead.',
+  unavailable: brandOrNeutral('Natively') + ' could not take the report just now. Try again later, or copy it and e-mail it to us.',
   rate_limited: 'You have already sent several reports today. Copy this one and e-mail it to us instead.',
-  rejected: 'Natively did not accept the report. Copy it and e-mail it to us instead.',
+  rejected: brandOrNeutral('Natively') + ' did not accept the report. Copy it and e-mail it to us instead.',
 };
 
 const linkButton = 'underline underline-offset-2 text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-50 disabled:no-underline';
@@ -61,7 +62,7 @@ export const DiagnosticReportActions: React.FC = () => {
     <div className="flex flex-col gap-1.5 text-[12px] text-[var(--text-secondary)]">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <button type="button" onClick={send} disabled={state === 'sending'} className={linkButton}>
-          {state === 'sending' ? 'Sending…' : 'Send diagnostic report to Natively'}
+          {state === 'sending' ? 'Sending…' : 'Send diagnostic report to ' + brandOrNeutral('Natively')}
         </button>
         <button type="button" onClick={togglePreview} className={linkButton}>
           {preview === null ? 'What’s sent' : 'Hide'}
@@ -70,7 +71,7 @@ export const DiagnosticReportActions: React.FC = () => {
           {copied ? 'Copied' : 'Copy report'}
         </button>
       </div>
-      {state === 'failed' && <div role="status">{failure}</div>}
+      {state === 'failed' && <div role="status">{neutralizeBrandText(failure)}</div>}
       {preview !== null && (
         <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-md bg-[var(--bg-secondary,transparent)] p-2 text-[11px] leading-snug select-text">
           {preview}

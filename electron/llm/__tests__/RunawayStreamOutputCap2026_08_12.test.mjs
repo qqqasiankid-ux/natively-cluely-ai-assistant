@@ -17,9 +17,11 @@
 // truncated mid-sentence — which is correct, and is why the bound added here is
 // on total CHARACTERS instead.
 //
-// This is defence in depth, NOT the complete fix: streamWithNatively's request
-// body carries no max_tokens, and natively-api's /v1/chat destructures a fixed
-// field list that does not include one, so the request still goes out unbounded.
+// This is defence in depth, NOT the complete fix: natively-api's /v1/chat
+// destructured a fixed field list that did not include max_tokens, so a server
+// that still ignores it leaves the request unbounded. streamWithNatively now
+// sends the shared MAX_OUTPUT_TOKENS ceiling anyway (it was the one provider that
+// sent none); the server honouring it is not verifiable from this repo.
 
 import assert from 'node:assert/strict';
 import { test, describe } from 'node:test';
@@ -331,24 +333,21 @@ describe('the cap actually bounds a runaway end-to-end', () => {
   });
 });
 
-describe('the unbounded request is recorded as still open', () => {
-  test('streamWithNatively still sends no max_tokens', () => {
-    // This asserts the CURRENT gap so it stays visible. natively-api's /v1/chat
-    // destructures { messages, system, language, images, fast_mode, stream,
-    // purpose } and would ignore the field today, so sending it alone would be
-    // inert — the complete fix needs a server change.
-    //
-    // If this test starts FAILING, the bound was added: delete this block and
-    // note whether the server honours it.
+describe('the natively request carries the shared output ceiling', () => {
+  test('streamWithNatively sends max_tokens: MAX_OUTPUT_TOKENS', () => {
+    // It used to send none (this block asserted that gap so it stayed visible);
+    // the bound was added deliberately, paired with the client-side
+    // MAX_STREAM_OUTPUT_CHARS cap above. If natively-api is changed to read
+    // max_tokens, note it here.
     const start = src.indexOf('private async * streamWithNatively(');
     assert.ok(start > 0, 'could not locate streamWithNatively');
     const bodyStart = src.indexOf('const body: Record<string, unknown> = {', start);
     const bodyEnd = src.indexOf('if (imagePaths?.length)', bodyStart);
     const requestBody = src.slice(bodyStart, bodyEnd);
-    assert.doesNotMatch(
+    assert.match(
       requestBody,
-      /max_tokens/,
-      'a max_tokens bound was added — verify natively-api reads it, then delete this test',
+      /max_tokens:\s*MAX_OUTPUT_TOKENS\b/,
+      'streamWithNatively must send the shared output ceiling, like every other provider',
     );
   });
 });

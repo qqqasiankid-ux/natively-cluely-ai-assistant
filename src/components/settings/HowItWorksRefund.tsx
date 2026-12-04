@@ -6,6 +6,7 @@ import { plansVisit } from '../../lib/funnel/plansVisit.mjs';
 import { LiquidGlassButton } from '../../ui-components/LiquidGlassButton';
 import { AFFILIATE_PROGRAM_URL, CREATORS_PROGRAM_URL } from '../../lib/partnerLinks';
 import './HowItWorksRefund.css';
+import { brandOrNeutral } from '../../lib/brandLabel.ts';
 
 // Extracted from NativelyApiSettings so PlansSettings can order this AFTER the
 // app-only-license section. It used to be the last thing inside the API
@@ -73,7 +74,7 @@ type SwitchDir = -1 | 0 | 1;
 // decision and a box without adding information. Step 1 names both products
 // and step 3 says what each key unlocks, so neither path is hidden.
 const STEPS: ReadonlyArray<{ title: string; body: string }> = [
-  { title: 'Choose a plan or a license', body: 'A Natively API plan above, or a Pro license below for your own AI keys.' },
+  { title: 'Choose a plan or a license', body: 'A ' + brandOrNeutral('Natively API', 'Managed API') + ' plan above, or a Pro license below for your own AI keys.' },
   { title: 'Check your inbox', body: 'Your API key or license key is emailed to you instantly.' },
   { title: 'Paste it into the key box', body: 'An API key switches on usage and models; a license key unlocks Pro.' },
 ];
@@ -84,7 +85,7 @@ const STEPS: ReadonlyArray<{ title: string; body: string }> = [
 // mistakes are refunded in full), "usage cost" (§3.7 deducts ALL usage, not the
 // part over 10%), "even if you miss our reminder" (§3.6).
 const RULES: ReadonlyArray<{ icon: React.ElementType; title: string; body: string; figure?: string }> = [
-  { icon: Clock3, title: 'Natively API refund window', body: 'Counts from your first purchase; renewals aren\'t covered.', figure: '24 hours' },
+  { icon: Clock3, title: brandOrNeutral('Natively API', 'Managed API') + ' refund window', body: 'Counts from your first purchase; renewals aren\'t covered.', figure: '24 hours' },
   { icon: KeyRound, title: 'Pro license refund window', body: 'Only before you activate it. Try the free trial first.', figure: '1 hour' },
   { icon: Receipt, title: 'Refund processing fee', body: 'Deducted when you request a refund.', figure: '$2.50' },
   { icon: Gauge, title: 'Heavy use is deducted', body: 'Used over 10% of AI, Voice, Knowledge or Research? Usage cost comes off.' },
@@ -455,7 +456,7 @@ export const HowItWorksRefund: React.FC = () => {
             <Heart size={20} className="text-[#EE82B0]" fill="currentColor" />
           </div>
           <p className="min-w-0 text-xs text-text-secondary">
-            Natively is built and supported by one person, in their free time. Replies can take a
+            {brandOrNeutral('Natively')} is built and supported by one person, in their free time. Replies can take a
             few days, and weekends are offline. Thank you for your patience.
           </p>
         </div>
@@ -511,8 +512,8 @@ export const PartnerPrograms: React.FC = () => {
 
   return (
     <AccordionSection
-      title="Earn with Natively"
-      description="Share Natively and get paid, or get Ultra free."
+      title={"Earn with " + brandOrNeutral('Natively')}
+      description={"Share " + brandOrNeutral('Natively') + " and get paid, or get Ultra free."}
       className="natively-key-card bg-bg-item-surface rounded-2xl border-border-subtle !mb-0"
       divider={false}
       hoverFill={false}
@@ -535,7 +536,7 @@ export const PartnerPrograms: React.FC = () => {
         <IconRow
           icon={<Megaphone size={20} />}
           title="Creator program"
-          description="Post about Natively in your own words. At 5,000 views, a month of Ultra is yours."
+          description={"Post about " + brandOrNeutral('Natively') + " in your own words. At 5,000 views, a month of Ultra is yours."}
           control={(
             <LiquidGlassButton variant="sky" className="lg-sm" style={INDIGO_BUTTON_STYLE} onClick={() => openExternal(CREATORS_PROGRAM_URL)}>
               Open

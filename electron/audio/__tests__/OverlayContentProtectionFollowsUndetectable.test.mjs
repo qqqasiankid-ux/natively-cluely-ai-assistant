@@ -254,12 +254,12 @@ test('the non-shielded show branch keeps the win32 z-order re-assert', () => {
     // setAlwaysOnTop for it. PR #509 deleted this call on the premise that
     // "Windows always takes the shielded branch" — true only while ungated.
     const reasserts = switchToOverlayBody.match(
-        /setAlwaysOnTop\s*\(\s*true\s*,\s*'screen-saver'\s*\)/g,
+        /setAlwaysOnTop\s*\(\s*true\s*,\s*'floating'\s*\)/g,
     );
     assert.equal(
         reasserts?.length ?? 0,
         2,
-        `BUG: switchToOverlay has ${reasserts?.length ?? 0} \`setAlwaysOnTop(true, 'screen-saver')\` ` +
+        `BUG: switchToOverlay has ${reasserts?.length ?? 0} \`setAlwaysOnTop(true, 'floating')\` ` +
         `call(s), expected 2 — one in the shield's un-shield timer and one in the non-shielded ` +
         `branch, which win32 now reaches whenever undetectable mode is off. Without the second, ` +
         `the overlay can land demoted behind the meeting window on Windows (issue #136).`,

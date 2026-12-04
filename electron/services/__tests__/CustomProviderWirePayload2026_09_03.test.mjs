@@ -327,7 +327,9 @@ describe('the optimizer reuse guard', () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'cpwire-opt-'));
     const opt = new ImageOptimizer(dir);
     const first = await opt.optimize(shotPng, { profile: 'balanced', provider: 'custom', cacheKey: 'k1' });
-    await fs.unlink(first.path);
+    // The optimizer's output is held in memory (volatileImages.ts): "swept" = wiped from the store.
+    const { wipeVolatileImage, isVolatileImage } = require(path.join(repoRoot, 'dist-electron/electron/services/screen/volatileImages.js'));
+    assert.equal(wipeVolatileImage(first.path), true);
 
     await assert.rejects(
       () => opt.optimize(first.path, { profile: 'balanced', provider: 'custom', cacheKey: 'k2' }),
@@ -337,7 +339,7 @@ describe('the optimizer reuse guard', () => {
 
     // And a fresh encode from a source that still exists keeps working.
     const recovered = await opt.optimize(shotPng, { profile: 'balanced', provider: 'custom', cacheKey: 'k3' });
-    await fs.stat(recovered.path);
+    assert.ok(isVolatileImage(recovered.path));
     await fs.rm(dir, { recursive: true, force: true });
   });
 

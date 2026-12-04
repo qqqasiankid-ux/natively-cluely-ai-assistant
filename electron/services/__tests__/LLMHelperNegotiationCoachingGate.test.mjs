@@ -76,6 +76,12 @@ const distDir = (() => {
   } catch (_tscErr) {
     // expected — tsc returns 1 on type errors elsewhere
   }
+  // tsc emits no .mjs, but the electron code imports some from src/lib (examQuickAnswer.ts -> examMode.mjs);
+  // the esbuild bundle inlines them, this per-file tree must carry them.
+  fs.cpSync(path.join(repoRoot, 'src', 'lib'), path.join(target, 'src', 'lib'), {
+    recursive: true,
+    filter: (from) => fs.statSync(from).isDirectory() || from.endsWith('.mjs'),
+  });
   if (!fs.existsSync(path.join(target, 'electron/LLMHelper.js'))) {
     throw new Error('tsc emission failed — LLMHelper.js missing from isolated tree');
   }

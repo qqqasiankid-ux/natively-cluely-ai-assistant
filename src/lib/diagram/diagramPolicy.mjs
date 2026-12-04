@@ -442,8 +442,10 @@ export function isPlaceholderDiagram(source, type) {
         if (label) edges.push(label);
       }
       // Node labels only: text inside a shape, not the |"…"| on an arrow.
+      // The `+` runs are bounded ({1,32}) so a run of opening/closing brackets
+      // on untrusted source can't backtrack quadratically; real nesting is shallow.
       const withoutEdges = line.replace(/\|[^|]*\|/g, ' ');
-      for (const m of withoutEdges.matchAll(/[\[({]+"([^"]+)"[\])}]+|[\[({]+([^"\[\](){}|]+)[\])}]+/g)) nodes.push(m[1] ?? m[2]);
+      for (const m of withoutEdges.matchAll(/[\[({]{1,32}"([^"]+)"[\])}]{1,32}|[\[({]{1,32}([^"\[\](){}|]+)[\])}]{1,32}/g)) nodes.push(m[1] ?? m[2]);
     }
     if (nodes.length === 0) return false;
     // A node drawn by its id alone has no label to be a gap.
@@ -551,7 +553,9 @@ export function checkDiagramSource(source, options = {}) {
   let text = stripFrontmatter(original, neutralised);
   text = stripDirectives(text, neutralised);
   text = stripInteraction(text, neutralised);
-  text = text.replace(/\s+$/, '');
+  // trimEnd, not /\s+$/: the regex backtracks O(n²) over a long trailing
+  // whitespace run on untrusted diagram source (ReDoS); trimEnd is linear.
+  text = text.trimEnd();
   if (!text.trim()) return reject(DIAGRAM_REJECTION.EMPTY);
 
   const { type, view } = detectDiagramType(text);

@@ -340,7 +340,7 @@ test('a request carries the trial token and the key the app holds, in headers, r
   h.client.track('app_first_run');
   h.credentials = { trialToken: TOKEN, apiKey: KEY };   // set AFTER the event was recorded
   await h.client.dispatchOnce();
-  assert.deepEqual(h.calls[0].init.headers, { 'Content-Type': 'application/json', 'x-trial-token': TOKEN, 'x-natively-key': KEY });
+  assert.deepEqual(h.calls[0].init.headers, { 'Content-Type': 'application/json', 'x-trial-token': TOKEN, 'x-app-key': KEY });
   assert.ok(!JSON.stringify(h.calls[0].body).includes(KEY), 'the key is never in the body');
   assert.ok(!JSON.stringify(h.calls[0].body).includes(TOKEN));
 });

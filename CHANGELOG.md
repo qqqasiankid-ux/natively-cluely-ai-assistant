@@ -4,7 +4,41 @@
 
 ### Added
 
+- **Per-meeting AI budget** — `sessionTokenCap` (or `NATIVELY_SESSION_TOKEN_CAP`) caps the estimated tokens one meeting may spend. Once reached, automatic and manual AI calls are refused in the main process instead of billed. It is now a bounded field in Settings › General › Advanced (0 = unlimited), changes apply without a restart, and the panel also shows live estimated spend and refused-call count from `get-session-budget`.
+- **getDisplayMedia exclusion test** — `npm run test:capture:gdm` captures the screen through WebRTC and checks the protected/control colours: 0.04% vs 2.97% protected-on, 2.61% when off, 0.04% re-protected. Covers the capture stack `desktopCapturer` does not.
+- **Capture harness robustness** — forces a recomposite after lifting protection and ignores wallpaper-tint false positives; final run 0.0% / 99.4% / 99.5% / 0.0%.
+- **One-command release verification** — `npm run verify:release` runs a clean renderer build, the built-brand scan, then the full gate chain; verified end-to-end on 2026-12-04 (exit 0).
+- **BYOK coverage guard** — a test pins live streaming paths for OpenAI, Anthropic, Gemini, OpenRouter and Ollama, plus the fast-model seam covering user endpoints.
+- **Build tooling updated** — `@electron/notarize` 3.1.2, `@electron/rebuild` 4.2.1, `@playwright/test` 1.65.2, `@napi-rs/cli` 3.11.1 (production audit remains 0 vulnerabilities; the remaining 8 are build-time dev transitive deps).
+- **Outbound enforcement (opt-in)** — `NATIVELY_EGRESS_ENFORCE=1` makes the runtime guard refuse any fetch to an unreviewed host with 403 `outbound_blocked`; user-configured provider hosts are registered from their cURL templates. A boot with enforcement enabled completed cleanly.
+- **Built-brand check** — `npm run verify:brand` scans the production renderer after a build: Vexl must be present and no user-visible “Natively” copy (identifiers/URLs/font names excepted) may survive.
+- **Renderer isolation checks** — every BrowserWindow is asserted to use `contextIsolation: true` / `nodeIntegration: false`, and the shell CSP is pinned to no eval/object/base/inline-script.
+- **Zod IPC validation** — `set-model`, `open-external`, `set-setting`, the id/array channels and every `*-api-key` setter parse their renderer argument with shared schemas (bounded model id; https / macOS-settings URL only; bounded key with no control characters) before the main process uses it.
+- **First-run BYOK path** — the welcome screen now offers “Use my own API keys”, which opens Settings › AI Providers and finishes onboarding, so a fresh install can be set up without a `.env` file or a plan.
+- **macOS DMG verified** — built `corespeechd-3.2.1-x64.dmg`, mounted it as **Vexl**, confirmed the app inside is the stealth `corespeechd.app` with bundle id `ai.vexl.assistant`; the Windows workflow builds the `.exe` counterpart.
+- **BYOK-only mode** — the persisted `byokOnly` setting — now a switch in Settings › General › Advanced — or `NATIVELY_BYOK_ONLY=1` answers every fetch to `*.natively.software` / `*.natively.workers.dev` locally with 503 `byok_only` (matching an outage, so fallbacks word it normally) and disables funnel telemetry. A 45 s boot with the flag recorded **zero** outbound requests.
+- **Packaged egress audit** — an Intel `.app` was packaged, identity-verified, booted under Rosetta with the egress ledger, and made 13 requests to only `localhost` (Ollama) and `api.natively.software`.
+- **CI runs the OS harnesses** — the Windows matrix leg now executes `test:capture:win` (Win32 affinity/toolwindow flags) and both legs run `test:crash` (real BrowserWindow crash → restore), so gate 3/4 evidence is produced on every push instead of only locally.
+- **Windows capture-affinity check** — `npm run test:capture:win` reads `GetWindowDisplayAffinity` back from the OS (protected 0x11/0x01, control/off 0) and verifies `WS_EX_TOOLWINDOW` and `WS_EX_NOACTIVATE` on non-activating windows; the Windows release workflow runs it on a real host.
+- **macOS stealth-state check** — `npm run test:stealth:mac` boots the real app in Undetectable mode and verifies from the OS side that it is an accessory app (no Dock tile, not in Cmd-Tab), that every window title is the stealth alias, and that no brand name leaks.
+- **Windows installer workflow** — `.github/workflows/release-windows.yml` builds the NSIS setup and portable `.exe` on a Windows host; the macOS workflow already produces the signed, notarized DMG.
+- **Vexl bundle id** — `build.appId` (and the Windows AUMID, TCC repair id and Homebrew zap paths) is now `ai.vexl.assistant`, no longer the `com.apple.corespeechd` stealth alias. Stored keys survive (safeStorage is keyed by app name); macOS may ask for screen/mic permission once more after the identifier change.
+- **Vexl brand** — the app now presents as **Vexl** in the UI, Finder/Spotlight, the Windows shortcut, the DMG volume and the docs. The on-disk executable, bundle name and helper names stay the stealth aliases (`corespeechd` / `audiodg`) so a proctoring scanner sees a system daemon, not a product.
+- **New icon** — a V mark on the app's navy gradient, generated on Apple's icon grid for the bundle, Dock tile, Windows `.ico` and every PNG (`node scripts/generate-brand-icons.mjs`).
+- **Outbound-host gate** — `npm run verify:outbound` fails on any new hardcoded domain in the main process until it is reviewed and classified.
+- **Static-screen vision gate** — a capture that shows the same screen as the last one sent costs zero vision tokens. The comparison is perceptual (dHash + a 64×36 luma grid + mean luma), not bytes or paths, so two separate captures of an unchanged screen still collapse. Changed screens are always sent; unreadable images are never dropped.
+- **Display-change recovery** — adding, removing or rescaling a monitor restores window placement and re-asserts capture exclusion / dock stealth within half a second. `display-metrics-changed` is debounced, so dragging a window between displays does not thrash the WindowServer.
+- **Renderer-crash answer restore** — finalized answers are cached in the main process for the running meeting; a crashed renderer is reloaded and pulls them back, instead of coming back with an empty overlay.
+- **Verification gates** — `npm run lint`, `npm run verify:privacy` (plaintext-key and analytics scan) and `npm test` now run on this repo without the private premium submodule; the capture-exclusion harness survives macOS colour management.
+
+### Changed
+
+- **Remote funnel telemetry is opt-in** — a packaged install sends no funnel events or checkout tags unless `telemetryEnabled` is explicitly true. The local JSONL telemetry stays on.
 - **Switch report** — when the Natively key switch moves your settings to Natively API, puts them back, or holds back (a meeting is running, the key was refused, no answer), the app now sends one anonymous count of that decision with yes/no flags for which settings moved. No setting value, key or provider name is sent.
+
+### Changed
+
+- **Hardening pass** — screen captures are held in memory only and never written to disk; the third-party telemetry services (PostHog, Axiom, Sentry) are removed and the debug log stays on your machine; answer output is capped at 16,384 tokens (Ollama 8,192); Electron is 43.9.0, which fixes a compromised intermediate-certificate advisory.
 
 ## [3.2.1] - Unreleased
 

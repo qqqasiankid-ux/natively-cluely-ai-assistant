@@ -109,9 +109,26 @@ test('the cache stays bounded', async () => {
   assert.equal(calls.length, 32, 'the oldest entry was dropped');
 });
 
-test('the real encoder reads the file\'s bytes, never opens it by path (Windows: a file libvips holds open cannot be deleted)', () => {
-  const src = fs.readFileSync(path.join(root, 'electron/services/screen/preparedJpeg.ts'), 'utf8');
-  const encoder = src.slice(src.indexOf('const encodeWithSharp'), src.indexOf('function keyFor'));
-  assert.match(encoder, /sharp\(await fs\.promises\.readFile\(filePath\)\)/);
-  assert.doesNotMatch(encoder, /sharp\(filePath\)/);
+test('the real encoder reads file bytes, never opens by path, and zeroes its source buffer', async () => {
+  const p = await shot(200, 100);
+  const originalReadFile = fs.promises.readFile;
+  const source = Buffer.from(await originalReadFile(p));
+  const originalLength = source.length;
+  fs.promises.readFile = async (...args) => String(args[0]) === p ? source : originalReadFile(...args);
+  try {
+    await preparedJpeg(p, NATIVELY_API_JPEG);
+  } finally {
+    fs.promises.readFile = originalReadFile;
+  }
+  assert.ok(originalLength > 0);
+  assert.ok(source.every((byte) => byte === 0), 'source screenshot bytes are wiped after encoding');
+});
+
+test('callers receive a copy; mutating it cannot poison the cached JPEG', async () => {
+  const p = await shot(200, 100);
+  const { encode } = counting();
+  const first = await preparedJpeg(p, NATIVELY_API_JPEG, encode);
+  first.fill(0);
+  const second = await preparedJpeg(p, NATIVELY_API_JPEG, encode);
+  assert.equal(second.toString(), '1920/85');
 });

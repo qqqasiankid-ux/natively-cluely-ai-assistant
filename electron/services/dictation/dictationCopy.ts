@@ -51,8 +51,21 @@ export function acceleratorLabel(accelerator: string, platform: string): string 
     return parts.map((p) => win[p.toLowerCase()] ?? (p.length === 1 ? p.toUpperCase() : p)).join('+');
 }
 
+/** Undetectable mode must not name the app in a notice. Lazy + guarded: this
+ *  module is pure for the tests, and settings are unreadable before app ready. */
+function undetectableMode(): boolean {
+    try {
+        // eslint-disable-next-line @typescript-eslint/no-var-requires
+        const { SettingsManager } = require('../SettingsManager') as typeof import('../SettingsManager');
+        return SettingsManager.getInstance().get('isUndetectable') === true;
+    } catch {
+        return false;
+    }
+}
+
 export function dictationNotice(kind: DictationNoticeKind, platform: string, accelerator: string = DICTATION_DEFAULT_ACCELERATOR): DictationNotice {
     const keys = accelerator ? acceleratorLabel(accelerator, platform) : '';
+    const appName = undetectableMode() ? 'the app' : 'Natively';
     switch (kind) {
         case 'recording':
             return { title: 'Listening', body: keys ? `Press ${keys} again when you're done.` : 'Press the dictation shortcut again when you\'re done.' };
@@ -61,11 +74,11 @@ export function dictationNotice(kind: DictationNoticeKind, platform: string, acc
         case 'nothing-heard':
             return { title: 'Nothing to copy', body: 'No speech was heard. Check your microphone in Settings › Audio.' };
         case 'meeting-running':
-            return { title: 'Dictation is off during a meeting', body: 'Natively is using your microphone for the meeting. Try again after it ends.' };
+            return { title: 'Dictation is off during a meeting', body: `${appName} is using your microphone for the meeting. Try again after it ends.` };
         case 'no-provider':
             return { title: 'Dictation needs a speech provider', body: 'Choose one in Settings › Audio.' };
         case 'mic-failed':
-            return { title: 'Couldn\'t use your microphone', body: 'Check the microphone in Settings › Audio and that Natively may use it.' };
+            return { title: 'Couldn\'t use your microphone', body: `Check the microphone in Settings › Audio and that ${appName} may use it.` };
         case 'transcribe-failed':
             return { title: 'Couldn\'t transcribe that', body: 'Your speech provider didn\'t answer. Check it in Settings › Audio.' };
         case 'busy':

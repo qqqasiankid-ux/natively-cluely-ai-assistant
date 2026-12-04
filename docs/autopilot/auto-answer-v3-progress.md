@@ -1256,7 +1256,7 @@ than a vague "should be fine":
 Getting real evidence needs one of: pushing the branch so the Windows leg runs (an outward-facing action, so it
 is the user's call), or a physical Windows machine.
 
-#### Where the Natively (default) provider sits on diarization
+#### Where the Vexl (default) provider sits on diarization
 Worth stating, because the app's own speaker separation is easy to undersell: **channel separation IS the
 primary diarization, and it is the stronger kind** — mic and system audio are two devices and two STT sessions,
 so user-vs-others is MEASURED, not inferred from a model. The dual-channel replay of the Google interview is the
@@ -1265,7 +1265,7 @@ proof: 2 dispatches / 0 garbage with channels, 15 / 13 on the same content flatt
 What separation cannot reach is several voices INSIDE the meeting-audio channel — a panel, a colleague answering
 a colleague, a two-speaker video. For that:
 - **Deepgram**: works end to end today (`setDiarize` → `speakerId` → judge).
-- **Natively (default)**: relays to Soniox `stt-rt-v5`, which supports per-token speaker labels — but the relay's
+- **Vexl (default)**: relays to Soniox `stt-rt-v5`, which supports per-token speaker labels — but the relay's
   config frame never requests them (`enable_speaker_diarization` absent, server.js ~8497) and no speaker tag is
   forwarded to the client, even though the relay already does exactly that pattern for per-token `language`.
   Enabling it is a **server-side** change in `natively-api` (a submodule this campaign must not commit):
@@ -1414,7 +1414,7 @@ Mechanism (confirmed, not inferred):
 
 **Second finding — the endpoint fast path is dead code on the shipped configuration.** `onProviderEndpoint()` /
 `ENDPOINT_CONFIRM_MS = 350` only fire for STT classes that emit `endpoint`: Deepgram, NVIDIA NIM, OpenAI and
-**direct** Soniox. The default provider is `NativelyProSTT` (the Natively relay — the log says
+**direct** Soniox. The default provider is `NativelyProSTT` (the Vexl relay — the log says
 `[NativelyProSTT] Connected via soniox`), which never emits it: the relay collapses Soniox's token stream to
 `{text, is_final, confidence, speaker}` server-side, so the `<end>` marker `SonioxStreamingSTT` keys on is gone
 before it reaches the client. Net: the app's default path has **no turn-end signal at all**, only the arrival gap.
@@ -1621,7 +1621,7 @@ Proposed after the live run on the reasoning that the 16,291-char system prompt 
 a 3,145-char prompt on another surface measured 1622 ms. **That was a confound** — two different surfaces, two
 different user payloads, two different moments — and a controlled experiment refutes it.
 
-Interleaved A/B against the real Natively endpoint (7 samples per arm, arms alternated so drifting provider
+Interleaved A/B against the real Vexl endpoint (7 samples per arm, arms alternated so drifting provider
 load hits both equally, identical user message):
 
 | system prompt | median TFFT | min | max |

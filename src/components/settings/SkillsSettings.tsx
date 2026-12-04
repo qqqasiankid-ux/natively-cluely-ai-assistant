@@ -37,6 +37,7 @@ import {
     useSettingsTones,
     useSettledFlag,
 } from './SettingsRow';
+import { brandOrNeutral } from '../../lib/brandLabel.ts';
 
 // Cap on the instructions preview length shown in the confirm card. The main
 // process may also truncate (DEFAULT_MAX_INSTRUCTIONS_PREVIEW=280), but the
@@ -529,7 +530,7 @@ export const SkillsSettings: React.FC = () => {
                 <div className="min-w-0">
                     <SettingsSectionHeading
                         title={t('Skills')}
-                        subtitle={t('Instructions Natively follows. Switch one on to use it in every answer, live ones included, or start a message with /name to use it once.')}
+                        subtitle={t('Instructions ' + brandOrNeutral('Natively') + ' follows. Switch one on to use it in every answer, live ones included, or start a message with /name to use it once.')}
                     />
                 </div>
                 {/* Icon only (Evin, 2026-11-01: two labelled buttons beside the

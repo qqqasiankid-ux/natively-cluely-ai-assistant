@@ -10,6 +10,7 @@ import {
     SPONSORSHIP_EMAIL,
     SPONSORSHIP_GMAIL_COMPOSE_URL,
 } from '../lib/partnerLinks';
+import { brandOrNeutral, neutralizeBrandText } from '../lib/brandLabel.ts';
 
 // --- Types ---
 
@@ -37,7 +38,7 @@ const FEATURES: FeatureSlide[] = [
         headline: 'Sidrune AI',
         logo: sidruneLogo,
         subtitle: 'One API for GPT, Claude, and other leading AI models',
-        bullets: ['Get $3 in API credit through Natively'],
+        bullets: ['Get $3 in API credit through ' + brandOrNeutral('Natively')],
         type: 'sponsor',
         actionLabel: 'Claim $3 credit',
         url: FLUXION_REFERRAL_URL,
@@ -54,7 +55,7 @@ const FEATURES: FeatureSlide[] = [
     // promise: the affiliate page shows no rate, so neither does this card.
     {
         id: 'program_creators',
-        headline: 'Post about Natively',
+        headline: 'Post about ' + brandOrNeutral('Natively'),
         subtitle: 'Get a month of Ultra, free',
         bullets: [
             'A public post in your own words',
@@ -66,7 +67,7 @@ const FEATURES: FeatureSlide[] = [
     },
     {
         id: 'program_affiliate',
-        headline: 'Earn with Natively',
+        headline: 'Earn with ' + brandOrNeutral('Natively'),
         subtitle: 'Share what you use, earn when they buy',
         bullets: [
             'A commission on every sale you refer',
@@ -92,7 +93,7 @@ const FEATURES: FeatureSlide[] = [
     },
     {
         id: 'advertise_natively',
-        headline: 'Advertise with Natively',
+        headline: 'Advertise with ' + brandOrNeutral('Natively'),
         subtitle: 'Sponsorship and ad slots are open',
         bullets: [SPONSORSHIP_EMAIL],
         type: 'advertise',
@@ -370,11 +371,11 @@ export const FeatureSpotlight: React.FC = () => {
                                     {currentFeature.logo ? (
                                         <img
                                             src={currentFeature.logo}
-                                            alt={currentFeature.headline}
+                                            alt={neutralizeBrandText(currentFeature.headline)}
                                             draggable={false}
                                             className="block h-[30px] w-auto mb-2"
                                         />
-                                    ) : currentFeature.headline}
+                                    ) : neutralizeBrandText(currentFeature.headline)}
                                 </h2>
 
                                 {/* Subtitle */}
@@ -390,7 +391,7 @@ export const FeatureSpotlight: React.FC = () => {
                                         maxWidth: isCallout ? '420px' : '360px'
                                     }}
                                 >
-                                    {currentFeature.subtitle}
+                                    {neutralizeBrandText(currentFeature.subtitle)}
                                 </p>
 
                                 {currentFeature.bullets && (
@@ -401,7 +402,7 @@ export const FeatureSpotlight: React.FC = () => {
                                                     className={`${isCallout ? 'text-[12px] leading-relaxed font-medium opacity-100' : 'text-[12.5px] leading-snug font-medium'}`}
                                                     style={{ letterSpacing: isCallout ? '0.01em' : '-0.01em', color: '#E6C46A' }}
                                                 >
-                                                    {bullet}
+                                                    {neutralizeBrandText(bullet)}
                                                 </span>
                                             </div>
                                         ))}
@@ -418,7 +419,7 @@ export const FeatureSpotlight: React.FC = () => {
                                                 color: '#F5F7FA'
                                             }}
                                         >
-                                            {currentFeature.footer}
+                                            {neutralizeBrandText(currentFeature.footer)}
                                         </p>
                                     </div>
                                 )}

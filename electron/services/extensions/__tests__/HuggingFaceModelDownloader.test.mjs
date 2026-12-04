@@ -115,6 +115,29 @@ test('a download lands at the destination, never a half-written file', async () 
   assert.equal(seen.at(-1), 1, 'progress must reach 1');
 });
 
+test('undetectable mode sends a generic user agent', async () => {
+  const key = '__nativelySettingsManagerV1__';
+  const previous = globalThis[key];
+  globalThis[key] = { get: (setting) => setting === 'isUndetectable' };
+  const agents = [];
+  try {
+    const dl = new HuggingFaceModelDownloader({
+      fetchImpl: async (url, init) => {
+        agents.push(init?.headers?.['User-Agent']);
+        return String(url).includes('/api/models/')
+          ? metadataResponse('deadbeef')
+          : bodyResponse(Buffer.from('x'), { headers: { 'content-length': '1' } });
+      },
+    });
+    const dir = tmpDir();
+    await dl.download(MODEL, path.join(dir, MODEL.file), () => {}, new AbortController().signal);
+    assert.deepEqual(agents, ['Mozilla/5.0', 'Mozilla/5.0']);
+  } finally {
+    if (previous === undefined) delete globalThis[key];
+    else globalThis[key] = previous;
+  }
+});
+
 test('the pinned revision comes from the repo metadata', async () => {
   const dir = tmpDir();
   const urls = [];

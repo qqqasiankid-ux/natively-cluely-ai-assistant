@@ -51,9 +51,9 @@ test('the undisguised app uses the installer shortcut AppUserModelID (build.appI
 });
 
 test('disguise modes keep their own AppUserModelIDs (they must NOT group with the real app)', () => {
-  assert.equal(appUserModelIdForDisguise('terminal', true), 'com.natively.assistant.terminal');
-  assert.equal(appUserModelIdForDisguise('settings', true), 'com.natively.assistant.settings');
-  assert.equal(appUserModelIdForDisguise('activity', true), 'com.natively.assistant.activity');
+  assert.equal(appUserModelIdForDisguise('terminal', true), 'ai.vexl.assistant.terminal');
+  assert.equal(appUserModelIdForDisguise('settings', true), 'ai.vexl.assistant.settings');
+  assert.equal(appUserModelIdForDisguise('activity', true), 'ai.vexl.assistant.activity');
 });
 
 test('dev runs never use a packaged ID (Electron.lnk would claim it and paint Electron on the installed app)', () => {

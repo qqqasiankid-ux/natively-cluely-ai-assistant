@@ -2,7 +2,7 @@
 
 ## What data exists
 
-**No real user logs are in the repo or on this Mac, and none were sought.** (Natively is
+**No real user logs are in the repo or on this Mac, and none were sought.** (Vexl is
 local-first, and user transcripts are never collected.) What does exist:
 
 1. **One real developer telemetry session**, from `telemetry.jsonl` in the main checkout
@@ -58,14 +58,14 @@ Four of the 70 (#67 to #70) were found by code review, not in a live meeting.
 | 52 | a | challenge follow-up read as rhetorical (DeepSeek rung) | live-tech-interview-followups #1 |
 | 53 | a | hypothetical setup fires before its question | live-tech-interview-followups #12; a154ed31 |
 | 54 | a | session agenda answered | live-tech-interview-followups #16; a154ed31 |
-| 62 | a | homework logistics fires (Natively rung) | team-meet-lecture-named #13 |
+| 62 | a | homework logistics fires (Vexl rung) | team-meet-lecture-named #13 |
 | 40 | b | two near-identical greetings both answered (exact-string dedup) | progress.md:1707 |
 | 30 | c | candidate cut mid-phrase fires | google-mock-interview #43 |
 | 34 | c | NativelyPro relay strips `<end>`, so no provider endpoint on the default path | progress.md:1304, 1415 |
 | 64 | c | relay backlog with no interim at all | f3c33d64 (live L14) |
 
 Rows 51 and 52 are marked open by inference: the README reports recall 1.000 only for the
-Natively rung, and nothing records whether the DeepSeek-rung misses still happen.
+Vexl rung, and nothing records whether the DeepSeek-rung misses still happen.
 
 ## What this means for the decider
 
@@ -81,7 +81,7 @@ Natively rung, and nothing records whether the DeepSeek-rung misses still happen
    P:1086). That is what a fine-tuned, calibrated classifier with an escalation band is
    for. The gold test must keep these 8 cases, and they are already in the judge-eval sets.
 3. **Rung dependence is real** (#51, #52, #55, #62): the same candidate gets different
-   verdicts on Natively, DeepSeek and OpenRouter. A single decider model gives every user
+   verdicts on Vexl, DeepSeek and OpenRouter. A single decider model gives every user
    the same behaviour regardless of their LLM provider, which is the third success criterion.
 4. **Class c open items are out of the decider's reach.** #34 and #64 are relay transport
    limits that need a natively-api change. #30 (a mid-phrase cut) is partly in reach: the

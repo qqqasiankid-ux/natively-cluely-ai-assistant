@@ -44,6 +44,7 @@ import {
   formatCompact, formatMeter, formatUsd, normalizeQuota, TRIAL_FALLBACK_LIMITS,
   type NativelyQuota, type NativelyPlanLimits, type NativelyUsageResponse, type TrialUsage, type TrialLimits, type UsageMeter,
 } from '../../types/nativelyUsage';
+import { brandOrNeutral, neutralizeBrandText } from '../../lib/brandLabel.ts';
 
 // ─── Types ───────────────────────────────────────────────────
 // Shapes come from src/types/nativelyUsage.ts, which the preload bridge shares.
@@ -159,7 +160,7 @@ export const PLANS = [
     badgeText: 'Basic',
     includesPro: false,
     description: 'Essential transcription and AI requests for light, everyday use.',
-    note: 'Does not include the Natively Pro desktop app license. Your own API keys still work.',
+    note: 'Does not include the ' + brandOrNeutral('Natively Pro', 'Pro') + ' desktop app license. Your own API keys still work.',
     // The qualitative ladder (light -> regular -> high -> continuous) stays: it
     // is what a buyer skims. The EXACT allowances now render underneath it from
     // GET /v1/plans — see PlanAllowances.
@@ -187,13 +188,13 @@ export const PLANS = [
     yearlyUrl: CHECKOUT_URLS.apiProYearly,
     badgeText: 'Recommended',
     includesPro: true,
-    description: 'The full Natively Pro app plus API usage for daily work.',
-    note: 'Includes the full Natively Pro desktop app license while you are subscribed.',
+    description: 'The full ' + brandOrNeutral('Natively Pro', 'Pro') + ' app plus API usage for daily work.',
+    note: 'Includes the full ' + brandOrNeutral('Natively Pro', 'Pro') + ' desktop app license while you are subscribed.',
     features: [
       'Daily professional AI usage',
       'Regular meeting transcription',
       'Frequent web searches',
-      'Natively Pro features',
+      brandOrNeutral('Natively Pro', 'Pro') + ' features',
     ],
   },
   {
@@ -208,12 +209,12 @@ export const PLANS = [
     badgeText: 'Best value',
     includesPro: true,
     description: 'Higher volume for developers and teams doing more.',
-    note: 'Includes the full Natively Pro desktop app license while you are subscribed.',
+    note: 'Includes the full ' + brandOrNeutral('Natively Pro', 'Pro') + ' desktop app license while you are subscribed.',
     features: [
       'High-volume AI usage',
       'Heavy meeting transcription',
       'High-volume web searches',
-      'Natively Pro features',
+      brandOrNeutral('Natively Pro', 'Pro') + ' features',
     ],
   },
   {
@@ -227,36 +228,13 @@ export const PLANS = [
     yearlyUrl: CHECKOUT_URLS.apiUltraYearly,
     badgeText: 'For heavy users',
     includesPro: true,
-    description: 'For heavy daily use and long meeting days.',
-    note: 'Includes the full Natively Pro desktop app license while you are subscribed.',
+    description: 'For the heaviest daily use: about 12.5 hours of meetings a month.',
+    note: 'Includes the full ' + brandOrNeutral('Natively Pro', 'Pro') + ' desktop app license while you are subscribed.',
     features: [
-      'Very high AI usage',
-      'Very heavy meeting transcription',
-      'Very high-volume web searches',
-      'Natively Pro features',
-    ],
-  },
-  {
-    // Unlimited (Evin, 2026-12-04): all-day meetings and all-day AI usage under
-    // the fair use policy. The card names no hours (Evin); the ceiling is the
-    // server's (natively-api lib/plans.js, PLANS.unlimited).
-    id: 'natively_api_unlimited_monthly',
-    name: 'Unlimited',
-    planKey: 'unlimited',
-    price: '$45',
-    // 10x monthly: two months free. The allowance still refills every month.
-    yearlyPrice: '$450',
-    url: CHECKOUT_URLS.apiUnlimited,
-    yearlyUrl: CHECKOUT_URLS.apiUnlimitedYearly,
-    badgeText: 'Unlimited meetings',
-    includesPro: true,
-    description: 'All-day meetings and all-day AI usage, under our fair use policy.',
-    note: 'Includes the full Natively Pro desktop app license while you are subscribed.',
-    features: [
-      'All-day meetings',
-      'All-day AI usage',
-      "3x Ultra's web searches",
-      'Natively Pro features',
+      'Maximum AI usage, all day',
+      'The most meeting transcription',
+      'Maximum web searches',
+      brandOrNeutral('Natively Pro', 'Pro') + ' features',
     ],
   },
 ] as const;
@@ -272,15 +250,14 @@ export const PLANS = [
 // One lavender family, deepening with the tier, replaced the four-hue fill
 // ladder (teal / azure / amethyst / cherry) on 2026-11-09. Pro keeps the one
 // saturated band and the lavender button, because it is the recommended plan.
-export type TierMesh = 'standard' | 'pro' | 'max' | 'ultra' | 'unlimited';
-export type TierPattern = 'dots' | 'rings' | 'grid' | 'sun';
+export type TierMesh = 'standard' | 'pro' | 'max' | 'ultra';
+export type TierPattern = 'dots' | 'rings' | 'grid';
 
 const TIER_LOOK: Record<string, { mesh: TierMesh; pattern: TierPattern }> = {
   standard: { mesh: 'standard', pattern: 'dots' },
   pro: { mesh: 'pro', pattern: 'rings' },
   max: { mesh: 'max', pattern: 'rings' },
   ultra: { mesh: 'ultra', pattern: 'grid' },
-  unlimited: { mesh: 'unlimited', pattern: 'sun' },
 };
 
 // The website's per-tier motifs, copied from UnlockProPlans.tsx `motif` and
@@ -301,17 +278,6 @@ const TIER_MOTIF: Record<TierPattern, React.CSSProperties[]> = {
     { right: -64, top: -80, width: 210, height: 210, borderRadius: '50%', border: '1px solid var(--tier-line)' },
     { right: -40, top: -56, width: 150, height: 150, borderRadius: '50%', border: '1px solid var(--tier-line)' },
     { right: -16, top: -36, width: 92, height: 92, borderRadius: '50%', border: '1px solid var(--tier-line)' },
-  ],
-  // Unlimited (2026-12-04): a sun rising in the corner, its rays fanning
-  // over the band: all day. The same drawing as the website's "sun".
-  sun: [
-    {
-      inset: -24,
-      backgroundImage: 'repeating-conic-gradient(from 0deg at 90% 6%, var(--tier-line) 0deg 1.2deg, transparent 1.2deg 9deg)',
-      ...motifFade('225deg', '70%'),
-    },
-    { right: -20, top: -28, width: 84, height: 84, borderRadius: '50%', background: 'radial-gradient(closest-side, var(--tier-sun, rgba(255,255,255,0.9)), rgba(255,255,255,0))' },
-    { right: -48, top: -56, width: 140, height: 140, borderRadius: '50%', border: '1px dashed var(--tier-dot)' },
   ],
   grid: [
     {
@@ -365,8 +331,6 @@ function perMonthOfYearly(label: string): string | null {
   const m = /^\$(\d+(?:\.\d+)?)$/.exec(label);
   return m ? `$${(Number(m[1]) / 12).toFixed(2)}` : null;
 }
-/** Yearly's saving as a percent of twelve monthly payments: 2 of 12 → 17. */
-const YEARLY_SAVE_PERCENT = Math.round((YEARLY_MONTHS_FREE / 12) * 100);
 const reelDollars = (label: string): number | null => {
   const m = /^\$(\d{1,3})$/.exec(label);
   return m ? Number(m[1]) : null;
@@ -377,9 +341,6 @@ function RollingPrice({ price, from }: { price: string; from: string }) {
   const value = reelDollars(price);
   const [shown, setShown] = useState(reduceMotion ? value : reelDollars(from) ?? value);
   useEffect(() => {
-    // A hidden page gets no frames, so the reels would sit on the old figure (a
-    // pack showing the plan's $8) until it is shown. Nobody sees a roll there.
-    if (document.visibilityState === 'hidden') { setShown(value); return; }
     const id = requestAnimationFrame(() => setShown(value));
     return () => cancelAnimationFrame(id);
   }, [value]);
@@ -957,7 +918,7 @@ function PlanRail({ children }: { children: React.ReactNode }) {
   }, [reduceMotion]);
 
   return (
-    <div ref={railRef} className="api-tier-rail" data-edge={edge} role="list" aria-label="Natively API plans">
+    <div ref={railRef} className="api-tier-rail" data-edge={edge} role="list" aria-label={brandOrNeutral('Natively API', 'Managed API') + " plans"}>
       {children}
     </div>
   );
@@ -990,7 +951,7 @@ const PACK_LOOK: Record<string, { mesh: TierMesh; pattern: TierPattern; blurb: s
   pack_heavy: { mesh: 'ultra', pattern: 'grid', blurb: 'For a busy week of meetings, with no plan to cancel.' },
 };
 
-function ProPacks({ currentPlan, onBuy, arrive, rollFrom = [], changeNote }: { currentPlan?: string; onBuy: (url: string) => void; arrive: (i: number) => object; rollFrom?: readonly string[]; changeNote?: string | null }) {
+function ProPacks({ currentPlan, onBuy, arrive, changeNote }: { currentPlan?: string; onBuy: (url: string) => void; arrive: (i: number) => object; changeNote?: string | null }) {
   const urls: Record<string, string> = { pack_light: CHECKOUT_URLS.packLight, pack_heavy: CHECKOUT_URLS.packHeavy };
   const current = currentPlan?.toLowerCase();
   // Funnel (plans_visit): the packs were on screen during this visit.
@@ -1009,8 +970,8 @@ function ProPacks({ currentPlan, onBuy, arrive, rollFrom = [], changeNote }: { c
               <div className="api-tier-well">
                 <p className="api-tier-blurb">{look.blurb}</p>
                 <p className="api-tier-price">
-                  {/* The plans' odometer: it rolls from the plan price this card replaced, and sets the same line height, so a pack and a plan match. */}
-                  <span className="api-tier-amount"><RollingPrice price={`$${p.price}`} from={rollFrom[i] ?? `$${p.price}`} /></span>
+                  {/* The plans' odometer, still here: it sets the same line height, so a pack and a plan match. */}
+                  <span className="api-tier-amount"><RollingPrice price={`$${p.price}`} from={`$${p.price}`} /></span>
                   <span className="api-tier-per">once</span>
                 </p>
                 <button
@@ -1028,7 +989,7 @@ function ProPacks({ currentPlan, onBuy, arrive, rollFrom = [], changeNote }: { c
                 {/* Four lines and a two-line blurb, like a plan card, so a pack
                     stands exactly as tall when Hourly swaps them (Evin, 2026-11-10). */}
                 <li><Check size={14} strokeWidth={2} aria-hidden="true" /><span>AI, transcription and search</span></li>
-                <li><Check size={14} strokeWidth={2} aria-hidden="true" /><span>Natively Pro features</span></li>
+                <li><Check size={14} strokeWidth={2} aria-hidden="true" /><span>{brandOrNeutral('Natively Pro', 'Pro')} features</span></li>
               </ul>
             </motion.section>
           );
@@ -1038,8 +999,8 @@ function ProPacks({ currentPlan, onBuy, arrive, rollFrom = [], changeNote }: { c
         Pay once, nothing renews. A pack ends when its hours or days run out. More packs add hours.
       </p>
       <p data-pack-provider-rule className="text-[11px] text-text-tertiary px-1 leading-snug">
-        Pro works only while AI and transcription both use Natively API. Switch either to another provider and Pro turns off;
-        the pack still covers the part on Natively API.
+        Pro works only while AI and transcription both use {brandOrNeutral('Natively API', 'Managed API')}. Switch either to another provider and Pro turns off;
+        the pack still covers the part on {brandOrNeutral('Natively API', 'Managed API')}.
       </p>
       {/* What buying a pack does to THIS key (natively-api lib/planChange.js). */}
       {changeNote && <p data-plan-change-note className="text-[11px] text-text-tertiary px-1 leading-snug">{changeNote}</p>}
@@ -1209,27 +1170,14 @@ export const NativelyApiSettings: React.FC<NativelyApiSettingsProps> = ({ initia
   const plansView: PlansView = packsView ? 'hourly' : billingCycle;
   // Cards only dissolve in after a press on the switch, never on first paint.
   const [viewSwitched, setViewSwitched] = useState(false);
-  // Hourly swaps the cards, so no price stays mounted to roll as Monthly /
-  // Yearly's do. The cards coming in roll from the prices they replace, slot
-  // by slot (Standard <-> Light, Pro <-> Heavy); a slot with nothing before it
-  // starts on its own price. Empty until the first switch: no roll on first paint.
-  const [priceFrom, setPriceFrom] = useState<readonly string[]>([]);
   const choosePlansView = (next: PlansView) => {
     if (next === plansView) return;
     if (next === 'hourly') {
-      setPriceFrom(PLANS.map((p) => (billingCycle === 'yearly' ? p.yearlyPrice : p.price)));
       setViewSwitched(true);
       setPacksView(true);
       return;
     }
-    if (packsView) {
-      setPriceFrom(PRO_PACKS.map((p) => `$${p.price}`));
-      setViewSwitched(true);
-    } else {
-      // Monthly <-> Yearly swaps the price row, so its reels mount again: an
-      // earlier Hourly visit's pack prices must not roll in here.
-      setPriceFrom([]);
-    }
+    if (packsView) setViewSwitched(true);
     setPacksView(false);
     plansVisit.cycleSwitched(next);
     setBillingCycle(next);
@@ -1257,8 +1205,6 @@ export const NativelyApiSettings: React.FC<NativelyApiSettingsProps> = ({ initia
         selectPlan('natively_api_max_monthly');
       } else if (planName === 'ultra') {
         selectPlan('natively_api_ultra_monthly');
-      } else if (planName === 'unlimited') {
-        selectPlan('natively_api_unlimited_monthly');
       }
     }
   }, [usageData, selectPlan]);
@@ -1365,7 +1311,7 @@ export const NativelyApiSettings: React.FC<NativelyApiSettingsProps> = ({ initia
     if (!silent) setIsLoadingUsage(true);
     try {
       // The SAVED key's plan: a pack standing in for it has its own row.
-      const r = await window.electronAPI.getNativelyUsage(force, 'main');
+      const r = await window.electronAPI.getUsage(force, 'main');
       // Normalized at the boundary, once, so every component below reads one
       // shape — including when the server is a build older than this one.
       const quota = r.ok ? normalizeQuota(r.quota) : null;
@@ -1432,7 +1378,7 @@ export const NativelyApiSettings: React.FC<NativelyApiSettingsProps> = ({ initia
   // cheap and runs whether or not a key is saved: the person who most needs to
   // see what each tier includes is the one who has not bought yet.
   useEffect(() => {
-    window.electronAPI?.getNativelyPlans?.()
+    window.electronAPI?.getPlans?.()
       .then((res) => {
         if (res?.ok && res.plans) setPlanCatalog(res.plans);
       })
@@ -1617,7 +1563,7 @@ export const NativelyApiSettings: React.FC<NativelyApiSettingsProps> = ({ initia
 
   // Single box, two credential types. A Natively API key (`natively_sk_...`)
   // is saved via CredentialsManager and already auto-activates Pro server-side
-  // when the plan qualifies (ipcHandlers.ts `set-natively-api-key`). Anything
+  // when the plan qualifies (ipcHandlers.ts `set-app-api-key`). Anything
   // else is treated as a Dodo/Gumroad Pro license key and goes through
   // licenseActivate instead — that path activates Pro but does NOT write an
   // API credential, so it must stay on its own success state, never isSaved.
@@ -1632,22 +1578,22 @@ export const NativelyApiSettings: React.FC<NativelyApiSettingsProps> = ({ initia
   const [heldPack, setHeldPack] = useState<{ state: NativelyPackKeyState; usage: any } | null>(null);
   const fetchHeldPack = useCallback(async (force = false) => {
     const api = window.electronAPI;
-    if (!api?.getNativelyPackKey) return;
-    const state = await api.getNativelyPackKey().catch(() => null);
+    if (!api?.getPackKey) return;
+    const state = await api.getPackKey().catch(() => null);
     if (!state?.held) { setHeldPack(null); return; }
-    const usage = await api.getNativelyUsage(force, 'pack').catch(() => null);
+    const usage = await api.getUsage(force, 'pack').catch(() => null);
     setHeldPack({ state, usage });
   }, []);
   useEffect(() => {
     void fetchHeldPack();
-    const off = window.electronAPI?.onNativelyPackFallbackChanged?.(() => {
+    const off = window.electronAPI?.onPackFallbackChanged?.(() => {
       void fetchHeldPack(true);
       void fetchUsage({ force: true, silent: true });
     });
     return () => { off?.(); };
   }, [fetchHeldPack, fetchUsage]);
   const removeHeldPack = async () => {
-    const r = await window.electronAPI?.removeNativelyPackKey?.().catch(() => null);
+    const r = await window.electronAPI?.removePackKey?.().catch(() => null);
     if (r?.ok) setHeldPack(null);
   };
 
@@ -1660,11 +1606,11 @@ export const NativelyApiSettings: React.FC<NativelyApiSettingsProps> = ({ initia
     setIsSaving(true);
     setError(null);
     try {
-      const r = await window.electronAPI.setNativelyApiKey(trimmed);
+      const r = await window.electronAPI.setApiKey(trimmed);
       if (r.success) {
         setProNotice(
           r.proPending
-            ? 'Key saved. We couldn’t confirm Natively Pro just now — the app will keep trying and turn it on automatically.'
+            ? 'Key saved. We couldn’t confirm ' + brandOrNeutral('Natively Pro', 'Pro') + ' just now — the app will keep trying and turn it on automatically.'
             : null,
         );
         setApiKey('•'.repeat(24));
@@ -1675,7 +1621,7 @@ export const NativelyApiSettings: React.FC<NativelyApiSettingsProps> = ({ initia
         // the pack): the row under the key shows it.
         void fetchHeldPack(true);
         // NOTE: do NOT also call setDefaultModel('natively') / setSttProvider('natively')
-        // here. The main-process `set-natively-api-key` handler already auto-promotes
+        // here. The main-process `set-app-api-key` handler already auto-promotes
         // both the default model and the STT provider server-side (see
         // CredentialsManager.setNativelyApiKey) and runs reconfigureSttProvider once.
         // Firing those extra IPCs raced a SECOND audio-pipeline rebuild against the
@@ -1765,9 +1711,9 @@ export const NativelyApiSettings: React.FC<NativelyApiSettingsProps> = ({ initia
     setError(null);
     setUsageCache(null);
     try {
-      await window.electronAPI.setNativelyApiKey('');
+      await window.electronAPI.setApiKey('');
       // A held pack key becomes the saved key when the plan's key is removed
-      // (set-natively-api-key does it): show it as saved, not as no key.
+      // (set-app-api-key does it): show it as saved, not as no key.
       if (heldPack?.state.held) {
         setHeldPack(null);
         setApiKey('•'.repeat(24));
@@ -1796,7 +1742,7 @@ export const NativelyApiSettings: React.FC<NativelyApiSettingsProps> = ({ initia
   // costs (nothing charged), second click pays exactly that.
   const [yearlyUp, setYearlyUp] = useState<{ plan: string; amount?: number; currency?: string; busy?: boolean; done?: boolean; error?: string } | null>(null);
   const yearlyUpgrade = async (planId: string) => {
-    const api = window.electronAPI?.nativelyYearlyUpgrade;
+    const api = window.electronAPI?.yearlyUpgrade;
     if (!api || yearlyUp?.busy) return;
     const confirming = yearlyUp?.plan === planId && typeof yearlyUp.amount === 'number' && !yearlyUp.error;
     setYearlyUp({ ...(yearlyUp?.plan === planId ? yearlyUp : {}), plan: planId, busy: true, error: undefined });
@@ -1814,7 +1760,7 @@ export const NativelyApiSettings: React.FC<NativelyApiSettingsProps> = ({ initia
   };
   const openExternal = (url: string, family: 'pack' | 'plan' = 'plan') => {
     const open = (target: string) => (window.electronAPI as any)?.openExternal?.(target, { surface: 'api_settings' });
-    if (!isCheckoutUrl(url) || !isSaved || !window.electronAPI?.getNativelyUpgradeLink) { plansVisit.opened(url); open(url); return; }
+    if (!isCheckoutUrl(url) || !isSaved || !window.electronAPI?.getUpgradeLink) { plansVisit.opened(url); open(url); return; }
     if (checkoutPendingRef.current) return;
     checkoutPendingRef.current = true;
     plansVisit.opened(url); // plans_visit counts it when it is a checkout link
@@ -1822,7 +1768,7 @@ export const NativelyApiSettings: React.FC<NativelyApiSettingsProps> = ({ initia
     // The signed token puts the purchase on THIS key even with another email.
     // Any failure (offline, older server) opens the plain link; the server then
     // matches the purchase by email.
-    window.electronAPI.getNativelyUpgradeLink(family)
+    window.electronAPI.getUpgradeLink(family)
       .then((link) => open(withUpgradeLink(url, link)))
       .catch(() => open(url))
       .finally(() => { checkoutPendingRef.current = false; });
@@ -1907,7 +1853,7 @@ export const NativelyApiSettings: React.FC<NativelyApiSettingsProps> = ({ initia
           shows the two Pro packs where the plans are. The title says which. */}
       <div className="flex items-center justify-between gap-3 px-1">
         <p className="grid text-[11px] font-medium text-text-tertiary uppercase tracking-[0.07em]">
-          {(['Natively API plans', 'Pro packs'] as const).map((label) => {
+          {([brandOrNeutral('Natively API', 'Managed API') + ' plans', 'Pro packs'] as const).map((label) => {
             const on = (label === 'Pro packs') === packsView;
             return (
               <span
@@ -1935,7 +1881,7 @@ export const NativelyApiSettings: React.FC<NativelyApiSettingsProps> = ({ initia
       <AnimatePresence mode="popLayout" initial={false}>
       {packsView ? (
         <motion.div key="packs" exit={prefersReducedMotion ? { opacity: 0, transition: { duration: 0.15 } } : DISSOLVE.leave}>
-          <ProPacks currentPlan={usageData?.plan} onBuy={(url: string) => openExternal(url, 'pack')} arrive={arrive} rollFrom={priceFrom} changeNote={isSaved && usageData ? planChangeNote(usageData, 'packs') : null} />
+          <ProPacks currentPlan={usageData?.plan} onBuy={(url: string) => openExternal(url, 'pack')} arrive={arrive} changeNote={isSaved && usageData ? planChangeNote(usageData, 'packs') : null} />
         </motion.div>
       ) : (
       <motion.div key="plans" className="space-y-3" exit={prefersReducedMotion ? { opacity: 0, transition: { duration: 0.15 } } : DISSOLVE.leave}>
@@ -1983,15 +1929,12 @@ export const NativelyApiSettings: React.FC<NativelyApiSettingsProps> = ({ initia
                 badge={isActive ? 'Your plan' : plan.planKey === 'pro' ? plan.badgeText : undefined}
               />
               <div className="api-tier-well">
-                <p className="api-tier-blurb">{plan.description}</p>
+                <p className="api-tier-blurb">{neutralizeBrandText(plan.description)}</p>
                 {/* Yearly: "$12.50 / month" and "$150 / year" take turns in
                     one cell (yearlyFace), so the price card keeps the packs'
                     exact layout and height (Evin, 2026-11-16). The faces
                     swap like the section title: 4px rise, 2px blur clearing;
-                    reduced motion keeps only the fade. Each face still rolls
-                    in from the price it replaced when arriving from the
-                    Hourly packs (priceFrom) — RollingPrice falls back to a
-                    static label on its own for a cents amount like $12.50. */}
+                    reduced motion keeps only the fade. */}
                 {yearlyPerMonth ? (
                   <p className="api-tier-price" style={{ display: 'grid', position: 'relative' }}>
                     <span className="sr-only">{`${yearlyPerMonth} a month, billed ${plan.yearlyPrice} a year, ${YEARLY_MONTHS_FREE} months free`}</span>
@@ -2010,42 +1953,18 @@ export const NativelyApiSettings: React.FC<NativelyApiSettingsProps> = ({ initia
                             transition: `opacity ${on ? 250 : 150}ms ease-in-out, transform ${on ? 250 : 150}ms ease-in-out, filter ${on ? 250 : 150}ms ease-in-out`,
                           }}
                         >
-                          <span className="api-tier-amount"><RollingPrice price={amount} from={priceFrom[PLANS.indexOf(plan)] ?? amount} /></span>
+                          <span className="api-tier-amount"><StaticPrice price={amount} /></span>
                           <span className="api-tier-per">{per}</span>
                         </span>
                       );
                     })}
-                    {/* Pinned to the corner. "Save 17%" beside the monthly
-                        share, which is wide ($12.50, $29.17) and ran into the
-                        longer label; "2 months free" beside the yearly price.
-                        Each swaps with its face (Evin, 2026-12-03). */}
-                    <span className="api-tier-yearly-save" aria-hidden="true">
-                      <span style={{ display: 'grid', justifyItems: 'end' }}>
-                        {([['month', `Save ${YEARLY_SAVE_PERCENT}%`], ['year', `${YEARLY_MONTHS_FREE} months free`]] as const).map(([face, label]) => {
-                          const on = yearlyFace === face;
-                          return (
-                            <span
-                              key={face}
-                              data-face={face}
-                              className="col-start-1 row-start-1"
-                              style={{
-                                opacity: on ? 1 : 0,
-                                transform: on || prefersReducedMotion ? 'none' : 'translateY(4px)',
-                                filter: on || prefersReducedMotion ? 'none' : 'blur(2px)',
-                                transition: `opacity ${on ? 250 : 150}ms ease-in-out, transform ${on ? 250 : 150}ms ease-in-out, filter ${on ? 250 : 150}ms ease-in-out`,
-                              }}
-                            >
-                              {label}
-                            </span>
-                          );
-                        })}
-                      </span>
-                    </span>
+                    {/* Stays put while the two faces swap under it. */}
+                    <span className="api-tier-yearly-save" aria-hidden="true">{`${YEARLY_MONTHS_FREE} months free`}</span>
                   </p>
                 ) : (
                   <p className="api-tier-price">
                     <span className="api-tier-amount">
-                      <RollingPrice price={price} from={priceFrom[PLANS.indexOf(plan)] ?? price} />
+                      <RollingPrice price={price} from={price} />
                     </span>
                     <span className="api-tier-per">{yearly ? '/ year' : '/ month'}</span>
                   </p>
@@ -2094,7 +2013,7 @@ export const NativelyApiSettings: React.FC<NativelyApiSettingsProps> = ({ initia
                 {plan.features.map((feature) => (
                   <li key={feature}>
                     <Check size={14} strokeWidth={2} aria-hidden="true" />
-                    <span>{feature}</span>
+                    <span>{neutralizeBrandText(feature)}</span>
                   </li>
                 ))}
                 {/* The one line the other three have and Standard does not,
@@ -2103,7 +2022,7 @@ export const NativelyApiSettings: React.FC<NativelyApiSettingsProps> = ({ initia
                   <li data-missing="true">
                     <X size={14} strokeWidth={2} aria-hidden="true" />
                     <span>
-                      <span className="sr-only">Not included: </span>Natively Pro features
+                      <span className="sr-only">Not included: </span>{brandOrNeutral('Natively Pro', 'Pro')} features
                     </span>
                   </li>
                 )}
@@ -2115,8 +2034,7 @@ export const NativelyApiSettings: React.FC<NativelyApiSettingsProps> = ({ initia
       {/* How a plan works, said once under the row, like the packs' note. */}
       <p className="text-[11px] text-text-tertiary px-1 -mt-1 leading-snug">
         A plan covers AI, voice, retrieval and research, with no keys of your own. Its allowance refills every
-        month{billingCycle === 'yearly' ? ', even when billed yearly' : ''}. Pro, Max, Ultra and Unlimited include Natively Pro.
-        Unlimited is all-day meetings and AI under our fair use policy, one meeting at a time.
+        month{billingCycle === 'yearly' ? ', even when billed yearly' : ''}. Pro, Max and Ultra include {brandOrNeutral('Natively Pro', 'Pro')}.
         Cancel anytime.
       </p>
       {/* What changing plan does to THIS key (natively-api lib/planChange.js). */}
@@ -2291,7 +2209,7 @@ export const NativelyApiSettings: React.FC<NativelyApiSettingsProps> = ({ initia
                           request; the trial's meters still show them once
                           a trial is running. */}
                       <p className="text-[15px] font-medium text-text-primary tracking-[-0.01em]">
-                        Try the Natively API free for 30 minutes
+                        Try the {brandOrNeutral('Natively API', 'Managed API')} free for 30 minutes
                       </p>
                     </div>
 
@@ -2423,7 +2341,7 @@ export const NativelyApiSettings: React.FC<NativelyApiSettingsProps> = ({ initia
             <div>
               <div className="flex items-baseline justify-between gap-3">
                 <p className="natively-key-sub min-w-0 text-[12px] leading-snug">
-                  Activate with a Natively API key or a Natively Pro license.
+                  Activate with a {brandOrNeutral('Natively API', 'Managed API')} key or a {brandOrNeutral('Natively Pro', 'Pro')} license.
                 </p>
                 {!isSaved && (
                   <KeyResendLink ref={resendLinkRef} open={resendOpen} onToggle={() => setResendOpen((o) => !o)} />
@@ -2460,7 +2378,7 @@ export const NativelyApiSettings: React.FC<NativelyApiSettingsProps> = ({ initia
                 setError(null);
               }}
               onKeyDown={(e) => e.key === 'Enter' && handleSave()}
-              placeholder="Natively API key or Natively Pro license"
+              placeholder={brandOrNeutral('Natively API', 'Managed API') + " key or " + brandOrNeutral('Natively Pro', 'Pro') + " license"}
               spellCheck={false}
               autoComplete="off"
               data-invalid={error ? 'true' : 'false'}

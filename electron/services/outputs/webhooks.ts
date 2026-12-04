@@ -122,12 +122,21 @@ export function signWebhook(secret: string, msgId: string, timestampSec: number,
     return `v1,${mac}`;
 }
 
+function undetectableMode(): boolean {
+    try {
+        const { SettingsManager } = require('../SettingsManager') as typeof import('../SettingsManager');
+        return SettingsManager.getInstance().get('isUndetectable') === true;
+    } catch {
+        return false;
+    }
+}
+
 export function webhookHeaders(secret: string, msgId: string, timestampSec: number, body: string): Record<string, string> {
     return {
         'webhook-id': msgId,
         'webhook-timestamp': String(timestampSec),
         'webhook-signature': signWebhook(secret, msgId, timestampSec, body),
-        'User-Agent': 'Natively-Webhooks/1',
+        'User-Agent': undetectableMode() ? 'Mozilla/5.0' : 'Natively-Webhooks/1',
     };
 }
 

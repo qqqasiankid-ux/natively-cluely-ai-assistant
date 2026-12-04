@@ -18,15 +18,18 @@ import { useT } from '../../i18n';
 import { useWelcomeTheme, useRise, LavenderButton } from './welcomeShared';
 import { fillText } from './i18nText';
 import { DEMO_VIDEO_URL, openDemoVideo } from '../../lib/demoVideo';
+import { brandOrNeutral } from '../../lib/brandLabel.ts';
 
 const TERMS_URL = 'https://natively.software/termsandconditions';
 const PRIVACY_URL = 'https://natively.software/privacy';
 
 interface Props {
   onGetStarted: () => void;
+  /** Opens Settings › AI Providers and finishes onboarding: BYOK with no .env. */
+  onUseOwnKeys?: () => void;
 }
 
-export const WelcomeLeft: React.FC<Props> = ({ onGetStarted }) => {
+export const WelcomeLeft: React.FC<Props> = ({ onGetStarted, onUseOwnKeys }) => {
   const t = useWelcomeTheme();
   const rise = useRise();
   const tr = useT();
@@ -39,10 +42,10 @@ export const WelcomeLeft: React.FC<Props> = ({ onGetStarted }) => {
   return (
     <div role="main" aria-labelledby="welcome-title" className="flex-1 min-w-0 h-full flex flex-col items-center text-center" style={{ padding: '64px 72px 48px' }}>
         <div className="my-auto flex flex-col items-center" style={{ gap: 22 }}>
-          <motion.img {...rise(0.05)} src={nativelyMark} alt="Natively" draggable={false}
+          <motion.img {...rise(0.05)} src={nativelyMark} alt={brandOrNeutral('Natively')} draggable={false}
             style={{ width: 60, height: 60, filter: t.markFilter }} />
           <motion.div {...rise(0.1)} style={{ fontSize: 13, fontWeight: 500, letterSpacing: '-0.005em', color: t.quiet }}>
-            {tr('Welcome to Natively')}
+            {tr('Welcome to ' + brandOrNeutral('Natively'))}
           </motion.div>
           <motion.h1 {...rise(0.14)} id="welcome-title"
             style={{ margin: 0, fontSize: 56, fontWeight: 300, letterSpacing: '-0.035em', lineHeight: 1.04, color: t.strong }}>
@@ -50,7 +53,7 @@ export const WelcomeLeft: React.FC<Props> = ({ onGetStarted }) => {
           </motion.h1>
           <motion.p {...rise(0.18)}
             style={{ margin: 0, maxWidth: 400, fontSize: 16, lineHeight: 1.6, letterSpacing: '-0.008em', color: t.body }}>
-            {tr('Natively listens along, answers the question in front of you, and can stay hidden from screen sharing.')}
+            {tr(brandOrNeutral('Natively') + ' listens along, answers the question in front of you, and can stay hidden from screen sharing.')}
           </motion.p>
           <motion.div {...rise(0.24)} style={{ marginTop: 16 }}>
             <LavenderButton t={t} width={320} onClick={onGetStarted}>
@@ -72,6 +75,15 @@ export const WelcomeLeft: React.FC<Props> = ({ onGetStarted }) => {
             <Play size={12} strokeWidth={2.25} aria-hidden />
             {tr('Watch a 9-minute demo')}
           </motion.a>
+          {/* The other first-run path: bring your own provider key. Opens the
+              AI Providers settings tab, so nobody edits a .env file. */}
+          {onUseOwnKeys && (
+            <motion.button {...rise(0.36)} type="button" onClick={onUseOwnKeys}
+              className="underline-offset-2 hover:underline"
+              style={{ marginTop: 2, background: 'none', border: 0, padding: 0, cursor: 'pointer', fontSize: 13, fontWeight: 500, letterSpacing: '-0.005em', color: t.quiet }}>
+              {tr('Use my own API keys')}
+            </motion.button>
+          )}
         </div>
         <p style={{ margin: 0, fontSize: 12, lineHeight: 1.5, color: t.faint }}>
           {fillText(tr('By continuing, you agree to our {terms} and {privacy}.'), {

@@ -57,7 +57,7 @@ test('main gives the clipboard only to a running session, and only to the window
   const main = read('electron/main.ts');
   assert.match(main, /const typingSessionOf = \(event: any\): boolean => \{\s*const target = typingTargetOf\(event\);\s*return !!target && stealth\.isActive\(\) && stealth\.getTarget\(\) === target;/);
   assert.match(main, /'stealth-edit:read-clipboard', \(event: any\) =>\s*typingSessionOf\(event\) \? clipboard\.readText\(\) : ''/);
-  assert.match(main, /'stealth-edit:write-clipboard', \(event: any, text: unknown\) => \{\s*if \(typingSessionOf\(event\) && typeof text === 'string'\) clipboard\.writeText\(text\);/);
+  assert.match(main, /'stealth-edit:write-clipboard', \(event: any, text: unknown\) => \{\s*if \(typingSessionOf\(event\) && typeof text === 'string' && !appState\?\.getExamMode\?\.\(\)\) clipboard\.writeText\(text\);/);
 });
 
 test('select all is a text selection, so a key typed over it replaces it once', () => {

@@ -14,6 +14,7 @@ import type { TurnIdentity } from './llm/turnIdentity';
 import { IntelligenceEngine } from './IntelligenceEngine';
 import { MeetingPersistence } from './MeetingPersistence';
 import { ScreenContext } from './services/screen/ScreenContextService';
+import { SessionTokenBudget, type SessionBudgetSnapshot } from './services/sessionTokenBudget';
 
 // Re-export types for backward compatibility
 export type { TranscriptSegment, SuggestionTrigger, ContextItem } from './SessionTracker';
@@ -31,8 +32,22 @@ export const GEMINI_FLASH_LITE_MODEL = "gemini-3.1-flash-lite";
  * - IntelligenceEngine: LLM modes (assist, whatToSay, followUp, recap, clarify, manual, followUpQuestions)
  * - MeetingPersistence: meeting stop/save/recovery
  */
+/** Cap from NATIVELY_SESSION_TOKEN_CAP or the saved `sessionTokenCap`; 0 = unlimited. */
+function resolveSessionTokenCap(): number {
+    const env = Number(process.env.NATIVELY_SESSION_TOKEN_CAP);
+    if (Number.isFinite(env) && env > 0) return env;
+    try {
+        const value = Number(require('./services/SettingsManager').SettingsManager.getInstance().get('sessionTokenCap'));
+        if (Number.isFinite(value) && value > 0) return value;
+    } catch { /* settings unavailable in a unit harness */ }
+    return 0;
+}
+
 export class IntelligenceManager extends EventEmitter {
     private session: SessionTracker;
+    /** Lazy: reads settings once, then counts this meeting's estimated spend. */
+    private tokenBudget: SessionTokenBudget | null = null;
+    private budgetLogOnce = false;
     private engine: IntelligenceEngine;
     private persistence: MeetingPersistence;
 
@@ -302,6 +317,39 @@ export class IntelligenceManager extends EventEmitter {
         try { return this.session.getUsagePushedTotal(); } catch { return 0; }
     }
 
+    private aiBudget(): SessionTokenBudget {
+        const cap = resolveSessionTokenCap();
+        if (!this.tokenBudget) this.tokenBudget = new SessionTokenBudget(cap);
+        else this.tokenBudget.setCap(cap); // Settings changes apply without a restart
+        return this.tokenBudget;
+    }
+
+    /** True when this call must be refused because the meeting's token cap is spent. */
+    private budgetBlocks(): boolean {
+        const budget = this.aiBudget();
+        if (!budget.exhausted) return false;
+        budget.recordRefusal();
+        if (!this.budgetLogOnce) {
+            this.budgetLogOnce = true;
+            console.warn(`[IntelligenceManager] session AI budget reached (${budget.snapshot().spentTokens}/${budget.snapshot().capTokens} est. tokens) — further AI calls are refused this meeting`);
+        }
+        return true;
+    }
+
+    /** Record an answer that was actually shown, for the per-session cap. */
+    noteAnswerSpend(question: unknown, answer: unknown, contextChars = 0): void {
+        try { this.aiBudget().recordAnswer(question, answer, contextChars); } catch { /* guard must never break an answer */ }
+    }
+
+    /** A new meeting starts with a fresh budget. */
+    resetSessionBudget(): void {
+        try { this.aiBudget().reset(); this.budgetLogOnce = false; } catch { /* non-fatal */ }
+    }
+
+    getSessionBudgetSnapshot(): SessionBudgetSnapshot {
+        return this.aiBudget().snapshot();
+    }
+
     getSpeculativeSnapshot(): { questionId: string | null; text: string | null } {
         return this.engine.getSpeculativeSnapshot();
     }
@@ -323,6 +371,7 @@ export class IntelligenceManager extends EventEmitter {
         question: Parameters<IntelligenceEngine['runAutoAnswer']>[0],
         options: { reuseSpeculative: boolean },
     ): Promise<void> {
+        if (this.budgetBlocks()) return Promise.resolve();
         return this.engine.runAutoAnswer(question, { ...options, context: this.getFormattedContext(120) });
     }
     /**
@@ -348,28 +397,34 @@ export class IntelligenceManager extends EventEmitter {
         return this.engine.runAssistMode();
     }
 
-    async runWhatShouldISay(question?: string, confidence?: number, imagePaths?: string[], options?: { skipCooldown?: boolean; forceFresh?: boolean; screenContext?: ScreenContext; screenFromImage?: boolean; promptInstruction?: string; activeSkill?: { id: string; name: string; promptBlock: string }; domContext?: string; pressedAt?: number; answeredBefore?: number; attachedByUser?: boolean }): Promise<string | null> {
+    async runWhatShouldISay(question?: string, confidence?: number, imagePaths?: string[], options?: { skipCooldown?: boolean; forceFresh?: boolean; screenContext?: ScreenContext; screenFromImage?: boolean; promptInstruction?: string; activeSkill?: { id: string; name: string; promptBlock: string }; domContext?: string; pressedAt?: number }): Promise<string | null> {
+        if (this.budgetBlocks()) return null;
         return this.engine.runWhatShouldISay(question, confidence, imagePaths, options);
     }
 
     async runFollowUp(intent: string, userRequest?: string): Promise<string | null> {
+        if (this.budgetBlocks()) return null;
         return this.engine.runFollowUp(intent, userRequest);
     }
 
     async runRecap(): Promise<string | null> {
+        if (this.budgetBlocks()) return null;
         return this.engine.runRecap();
     }
 
     async runClarify(): Promise<string | null> {
+        if (this.budgetBlocks()) return null;
         return this.engine.runClarify();
     }
 
     async runFollowUpQuestions(): Promise<string | null> {
+        if (this.budgetBlocks()) return null;
         return this.engine.runFollowUpQuestions();
     }
 
     /** What did I miss?, Define, Sound smart (llm/liveHelpers.ts). */
     async runLiveHelper(action: import('./llm/liveHelpers').LiveHelperAction, opts?: { sinceMs?: number }): Promise<string | null> {
+        if (this.budgetBlocks()) return null;
         return this.engine.runLiveHelper(action, opts);
     }
 
@@ -388,10 +443,12 @@ export class IntelligenceManager extends EventEmitter {
     }
 
     async runManualAnswer(question: string): Promise<string | null> {
+        if (this.budgetBlocks()) return null;
         return this.engine.runManualAnswer(question);
     }
 
     async runCodeHint(imagePaths?: string[], problemStatement?: string): Promise<string | null> {
+        if (this.budgetBlocks()) return null;
         return this.engine.runCodeHint(imagePaths, problemStatement);
     }
 
@@ -408,6 +465,7 @@ export class IntelligenceManager extends EventEmitter {
     }
 
     async runBrainstorm(imagePaths?: string[], problemStatement?: string): Promise<string | null> {
+        if (this.budgetBlocks()) return null;
         return this.engine.runBrainstorm(imagePaths, problemStatement);
     }
 

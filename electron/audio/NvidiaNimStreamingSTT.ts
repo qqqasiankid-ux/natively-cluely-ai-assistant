@@ -2,6 +2,7 @@ import { EventEmitter } from 'events';
 import { RECOGNITION_LANGUAGES } from '../config/languages';
 import { createNvcfStreamingRecognize } from './rivaProto';
 import { RealtimeSilenceTail } from './realtimeSilenceTail';
+import { jitterMs } from '../utils/retry';
 import {
   DEFAULT_NVIDIA_NIM_STT_MODEL,
   NVIDIA_NIM_STT_MODEL_CONFIG,
@@ -233,7 +234,7 @@ export class NvidiaNimStreamingSTT extends EventEmitter {
       this.emit('error', Object.assign(new Error('NvidiaNimStreamingSTT: max reconnect attempts exceeded'), { terminal: true }));
       return;
     }
-    const delay = Math.min(RECONNECT_BASE_DELAY_MS * Math.pow(2, this.reconnectAttempts), RECONNECT_MAX_DELAY_MS);
+    const delay = jitterMs(Math.min(RECONNECT_BASE_DELAY_MS * Math.pow(2, this.reconnectAttempts), RECONNECT_MAX_DELAY_MS));
     this.reconnectAttempts++;
     console.log(`[NvidiaNimSTT] Reconnecting in ${delay}ms (attempt ${this.reconnectAttempts}/${RECONNECT_MAX_ATTEMPTS})...`);
     this.reconnectTimer = setTimeout(() => {

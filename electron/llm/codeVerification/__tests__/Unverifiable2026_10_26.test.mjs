@@ -142,7 +142,7 @@ describe('runners: a toolchain that fails on its own is unverifiable, not a comp
     try {
       await withFakeTool('go', `printf %s "$GOCACHE" > "${out}"; exit 1`, () =>
         runCase('go', 'func add(a, b int) int { return a+b }', 'add', tc([2, 3], 5)));
-      assert.equal(fs.readFileSync(out, 'utf8'), path.join(os.tmpdir(), 'natively-verify-gocache'));
+      assert.equal(fs.readFileSync(out, 'utf8'), path.join(os.tmpdir(), 'app-verify-gocache'));
     } finally { fs.rmSync(out, { force: true }); }
   });
 

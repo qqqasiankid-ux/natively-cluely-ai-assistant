@@ -40,7 +40,7 @@ const Database = require(path.join(root, 'node_modules/better-sqlite3'));
 const sqliteVec = require(path.join(root, 'node_modules/sqlite-vec'));
 
 const MARKER = 'pending_page_count_repair';
-const dbPath = path.join(userData, 'natively.db');
+const dbPath = path.join(userData, 'app.db');
 
 const openManager = () => { DatabaseManager.instance = undefined; return DatabaseManager.getInstance(); };
 const raw = () => {

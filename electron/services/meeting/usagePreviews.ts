@@ -1,4 +1,4 @@
-import fs from 'node:fs';
+import { readImageBytes } from '../screen/volatileImages';
 
 /*
  * Previews of the screenshots an answer used, for the Meeting Notes Usage tab.
@@ -6,9 +6,8 @@ import fs from 'node:fs';
  * The screenshots themselves do not outlive the meeting: ScreenshotHelper keeps
  * at most five per queue (older files are unlinked as new ones arrive) and
  * clearQueues() deletes the rest. So the preview is made when the usage entry is
- * logged, while the files are still there, and it travels with the entry into
- * ai_interactions.metadata_json (DatabaseManager.saveMeeting). Deleting the
- * meeting deletes its previews with the row; there are no files to clean up.
+ * logged, while the files are still there. Previews stay in memory only;
+ * DatabaseManager.saveMeeting deliberately does not persist them.
  *
  * sharp is the image library ScreenshotHelper already ships on macOS and Windows.
  * It runs on the libuv pool, so this never blocks the main thread.
@@ -31,10 +30,11 @@ export async function makeUsagePreviews(imagePaths: readonly string[] | null | u
     const { default: sharp } = await import('sharp');
     const previews: string[] = [];
     for (const imagePath of paths) {
+        let input: Buffer | undefined;
         try {
             // Read the whole file first so its handle closes at once: on Windows an
             // open handle would make ScreenshotHelper's queue cleanup fail to unlink it.
-            const input = await fs.promises.readFile(imagePath);
+            input = await readImageBytes(imagePath);
             const jpeg = await sharp(input)
                 .rotate()
                 .resize({ width: USAGE_PREVIEW_MAX_EDGE, height: USAGE_PREVIEW_MAX_EDGE, fit: 'inside', withoutEnlargement: true })
@@ -42,9 +42,15 @@ export async function makeUsagePreviews(imagePaths: readonly string[] | null | u
                 .flatten({ background: '#000000' })
                 .jpeg({ quality: USAGE_PREVIEW_JPEG_QUALITY })
                 .toBuffer();
-            previews.push(`data:image/jpeg;base64,${jpeg.toString('base64')}`);
+            try {
+                previews.push(`data:image/jpeg;base64,${jpeg.toString('base64')}`);
+            } finally {
+                jpeg.fill(0); // don't retain pixel bytes after base64 encoding
+            }
         } catch {
             // Gone (queue cleanup) or unreadable: this one simply has no preview.
+        } finally {
+            input?.fill(0); // don't retain source screenshot bytes, even if decoding fails
         }
     }
     return previews;

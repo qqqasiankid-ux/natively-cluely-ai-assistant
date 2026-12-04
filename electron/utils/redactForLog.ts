@@ -74,7 +74,7 @@ export function setLogRedactionLevel(level: LogRedactionLevel): void {
  * consulted against the level. Suffix-matched (no leading anchor), so
  * `xApiKey`, `userToken` and `refreshToken` all match.
  */
-const CREDENTIAL_KEY_RE = /(api[_-]?key|authorization|bearer|token|secret|password|credential|cookie|set[_-]?cookie|signature|x[_-]?api[_-]?key|x[_-]?trial[_-]?token|x[_-]?natively[_-]?key)$/i;
+const CREDENTIAL_KEY_RE = /(api[_-]?key|app[_-]?key|authorization|bearer|token|secret|password|credential|cookie|set[_-]?cookie|signature|x[_-]?api[_-]?key|x[_-]?app[_-]?key|x[_-]?trial[_-]?token|x[_-]?natively[_-]?key)$/i;
 
 /**
  * User-content property keys. Redacted at 'standard', kept at 'full'.
@@ -102,8 +102,24 @@ const ALWAYS_REMOVE_KEY_RE = /(base64|audio[_-]?data)$/i;
  */
 const VALUE_PATTERNS: Array<{ regex: RegExp; replacement: string }> = [
     { regex: /Bearer\s+[A-Za-z0-9._~+\/=:-]{12,}/gi, replacement: 'Bearer [REDACTED]' },
-    { regex: /x-(natively|trial|api)-(key|token)\s*[:=]\s*[A-Za-z0-9._~+\/=:-]{8,}/gi, replacement: '$&[REDACTED]'.replace(/(=|:)\s*[A-Za-z0-9._~+\/=:-]{8,}/, '$1 [REDACTED]') },
+    // $1 is the header name through the separator. $& would paste the secret back.
+    { regex: /(x-(?:natively|trial|api|app|goog-api)-(?:key|token)\s*[:=]\s*)[A-Za-z0-9._~+\/=:-]{8,}/gi, replacement: '$1[REDACTED]' },
+    // `Authorization: Basic …` / a bare token (the Bearer rule above only knows "Bearer …"). A leading "[" never matches the charset, so an already-redacted value is left alone.
+    { regex: /(authorization["']?\s*[:=]\s*["']?(?:(?:basic|digest|token|apikey)\s+)?)[A-Za-z0-9._~+\/=:-]{8,}/gi, replacement: '$1[REDACTED]' },
+    // Credentials in a URL query string (REST ?key=, wss ?token=). AIza keys are also caught by their own pattern below.
+    { regex: /([?&](?:key|api[_-]?key|apikey|access[_-]?token|auth[_-]?token|token|client[_-]?secret)=)[^&\s"'#]{6,}/gi, replacement: '$1[REDACTED]' },
     { regex: /natively_sk_[A-Za-z0-9._-]+/gi, replacement: REDACTED },
+    // Same charset/floor as funnelClient TRIAL_TOKEN. campaign/promo_ts are storage key names, not tokens.
+    { regex: /(natively_trial_)(?!(?:campaign|promo_ts)(?![A-Za-z0-9_.=-]))[A-Za-z0-9_.=-]{8,}/gi, replacement: '$1[REDACTED]' },
+    // shortcut: nat_json_/nat_stream_ request ids are not scrubbed, drop the lookahead when those prefixes are no longer request ids
+    { regex: /(?<![A-Za-z0-9_])(nat_)(?!(?:json|stream)_)[A-Za-z0-9_-]{43,}/gi, replacement: '$1[REDACTED]' },
+    { regex: /(tvly-)[A-Za-z0-9_-]{8,}/gi, replacement: '$1[REDACTED]' },
+    { regex: /(nvapi-)[A-Za-z0-9_-]{8,}/gi, replacement: '$1[REDACTED]' },
+    { regex: /(jina_)[A-Za-z0-9_-]{8,}/gi, replacement: '$1[REDACTED]' },
+    // 8+ so Punjabi tags pa-IN and pa-Guru-IN stay in the log.
+    { regex: /(pa-)[A-Za-z0-9_-]{8,}/gi, replacement: '$1[REDACTED]' },
+    // whsec_ + base64 of 24 bytes (webhooks.ts). {32,} so a longer blob cannot leave a tail.
+    { regex: /(whsec_)[A-Za-z0-9+\/=]{32,}/g, replacement: '$1[REDACTED]' },
     { regex: /sk-[A-Za-z0-9]{20,}/gi, replacement: REDACTED },
     { regex: /gsk_[A-Za-z0-9]{20,}/gi, replacement: REDACTED },
     { regex: /dg_[A-Za-z0-9]{20,}/gi, replacement: REDACTED },

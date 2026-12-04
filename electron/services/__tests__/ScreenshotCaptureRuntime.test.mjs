@@ -30,10 +30,13 @@ import path from 'node:path';
 import os from 'node:os';
 import fs from 'node:fs';
 import Module from 'node:module';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const COMPILED = path.resolve(__dirname, '../../../dist-electron/electron/ScreenshotHelper.js');
+const VOLATILE = path.resolve(__dirname, '../../../dist-electron/electron/services/screen/volatileImages.js');
+// Captured frames are held in memory (volatileImages.ts), never written: tests read them back from the store.
+const { readImageBytes, isVolatileImage, volatileImageStats } = await import(pathToFileURL(VOLATILE).href);
 
 // ---- Minimal nativeImage-shaped thumbnail stub ---------------------------------
 // Records every crop() call and produces a deterministic "PNG" whose byte length
@@ -67,7 +70,7 @@ const DISPLAY = { id: 1, scaleFactor: 2, bounds: BOUNDS };
 // Mutable capture-control state the fake desktopCapturer reads.
 let currentThumbnail;
 let getSourcesCalls;
-let writtenFiles; // { path, buffer } records for every fs.writeFile the SUT performs
+let writtenFiles; // every fs.promises.writeFile the SUT performs: must stay EMPTY (no frame is ever written)
 
 function makeFakeElectron() {
   return {
@@ -127,16 +130,13 @@ beforeEach(() => {
   writtenFiles = [];
 });
 
-// Wrap fs.promises.writeFile so we observe exactly what the SUT writes to disk.
-// We DO write real bytes (to the SUT's own temp userData dir) because
-// takeSelectiveScreenshot() verifies the file exists post-write (fs.existsSync)
-// and throws "Selection cancelled" if it's missing. We track and clean them up.
+// Wrap fs.promises.writeFile to PROVE no frame is written to disk: the capture
+// must land in the in-memory store only. A write here is a failure.
 function interceptWrites() {
   const origWrite = fs.promises.writeFile;
-  fs.promises.writeFile = async (p, data) => {
-    const buffer = Buffer.from(data);
-    writtenFiles.push({ path: String(p), buffer });
-    return origWrite.call(fs.promises, p, buffer); // real write so existsSync passes
+  fs.promises.writeFile = async (p, data, ...rest) => {
+    writtenFiles.push({ path: String(p), buffer: Buffer.from(data) });
+    return origWrite.call(fs.promises, p, data, ...rest);
   };
   return () => {
     fs.promises.writeFile = origWrite;
@@ -162,9 +162,11 @@ describe('captureWithDesktopCapturer runtime (single display, mocked Electron)',
       const outPath = await helper.takeSelectiveScreenshot(area);
 
       assert.ok(outPath, 'should return a screenshot path');
-      assert.equal(writtenFiles.length, 1, 'exactly one file must be written');
+      assert.equal(writtenFiles.length, 0, 'nothing may be written to disk');
+      assert.ok(isVolatileImage(outPath), 'the frame is held in memory');
+      assert.equal(fs.existsSync(outPath), false, 'and no file exists at its path');
 
-      const dims = decodeWritten(writtenFiles[0].buffer);
+      const dims = decodeWritten(await readImageBytes(outPath));
       // At 1× the crop equals the logical selection — 40×40, NOT 1440×900.
       assert.deepEqual(dims, { w: 40, h: 40 }, 'written image must be the 40×40 crop, not the full screen');
 
@@ -188,10 +190,10 @@ describe('captureWithDesktopCapturer runtime (single display, mocked Electron)',
     try {
       const helper = new ScreenshotHelper('queue');
       const area = { x: 1400, y: 860, width: 40, height: 40 };
-      await helper.takeSelectiveScreenshot(area);
+      const outPath2x = await helper.takeSelectiveScreenshot(area);
 
-      assert.equal(writtenFiles.length, 1);
-      const dims = decodeWritten(writtenFiles[0].buffer);
+      assert.equal(writtenFiles.length, 0, 'nothing may be written to disk');
+      const dims = decodeWritten(await readImageBytes(outPath2x));
       // 2× thumbnail => the same logical selection is 80×80 native pixels.
       assert.deepEqual(dims, { w: 80, h: 80 }, 'native-2× crop must be 80×80');
       assert.deepEqual(currentThumbnail.cropCalls[0], { x: 2800, y: 1720, width: 80, height: 80 });
@@ -203,6 +205,7 @@ describe('captureWithDesktopCapturer runtime (single display, mocked Electron)',
   test('Fix #2: empty crop THROWS "Region capture failed", writes NO file, never crops', async () => {
     currentThumbnail = makeThumbnail(BOUNDS.width, BOUNDS.height); // 1×
     const restore = interceptWrites();
+    const heldBefore = volatileImageStats().entries;
     try {
       const helper = new ScreenshotHelper('queue');
       // Selection origin sits entirely off the right edge of the display → empty crop.
@@ -217,8 +220,9 @@ describe('captureWithDesktopCapturer runtime (single display, mocked Electron)',
         'must reject on an empty crop'
       );
 
-      // The CRITICAL invariant: nothing was written to disk.
+      // The CRITICAL invariant: nothing was written to disk, and nothing was kept in memory.
       assert.equal(writtenFiles.length, 0, 'no file may be written on a failed crop');
+      assert.equal(volatileImageStats().entries, heldBefore, 'no frame may be held after a failed crop');
       // And the thumbnail was never cropped (we threw before crop()).
       assert.equal(currentThumbnail.cropCalls.length, 0, 'crop() must not be called for an empty crop');
     } finally {
@@ -259,9 +263,9 @@ describe('captureWithDesktopCapturer runtime (single display, mocked Electron)',
       const helper = new ScreenshotHelper('queue');
       const outPath = await helper.takeScreenshot(); // no area
       assert.ok(outPath);
-      assert.equal(writtenFiles.length, 1);
-      const dims = decodeWritten(writtenFiles[0].buffer);
-      assert.deepEqual(dims, { w: BOUNDS.width, h: BOUNDS.height }, 'full capture writes the whole thumbnail');
+      assert.equal(writtenFiles.length, 0, 'nothing may be written to disk');
+      const dims = decodeWritten(await readImageBytes(outPath));
+      assert.deepEqual(dims, { w: BOUNDS.width, h: BOUNDS.height }, 'full capture holds the whole thumbnail');
       assert.equal(currentThumbnail.cropCalls.length, 0, 'no crop when no area is given');
     } finally {
       restore();

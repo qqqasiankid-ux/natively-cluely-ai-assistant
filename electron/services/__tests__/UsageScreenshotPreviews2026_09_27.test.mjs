@@ -53,6 +53,18 @@ describe('makeUsagePreviews', () => {
         assert.deepEqual(await makeUsagePreviews(undefined), []);
         assert.deepEqual(await makeUsagePreviews([]), []);
     });
+
+    test('an undecodable screenshot source is still zeroed', async () => {
+        const source = Buffer.from('not an image');
+        const originalReadFile = fs.promises.readFile;
+        fs.promises.readFile = async () => source;
+        try {
+            assert.deepEqual(await makeUsagePreviews(['invalid.png']), []);
+        } finally {
+            fs.promises.readFile = originalReadFile;
+        }
+        assert.ok(source.every((byte) => byte === 0));
+    });
 });
 
 describe('usage metadata', () => {
@@ -65,11 +77,11 @@ describe('usage metadata', () => {
         assert.deepEqual(decodeUsageMetadata('["a","b"]'), { items: ['a', 'b'] });
     });
 
-    test('previews are stored alongside items and read back', () => {
-        const withImages = encodeUsageMetadata({ type: 'assist', answer: 'x', images: [img] });
-        assert.deepEqual(decodeUsageMetadata(withImages), { images: [img] });
-        const both = encodeUsageMetadata({ type: 'followup_questions', answer: ['q1'], images: [img] });
-        assert.deepEqual(decodeUsageMetadata(both), { items: ['q1'], images: [img] });
+    test('previews are not stored; legacy preview rows remain readable', () => {
+        assert.equal(encodeUsageMetadata({ type: 'assist', answer: 'x', images: [img] }), null);
+        assert.equal(encodeUsageMetadata({ type: 'followup_questions', answer: ['q1'], images: [img] }), '["q1"]');
+        assert.deepEqual(decodeUsageMetadata(JSON.stringify({ images: [img] })), { images: [img] });
+        assert.deepEqual(decodeUsageMetadata(JSON.stringify({ items: ['q1'], images: [img] })), { items: ['q1'], images: [img] });
     });
 
     test('anything that is not an image data URL is never stored or returned', () => {

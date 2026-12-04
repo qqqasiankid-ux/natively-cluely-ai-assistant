@@ -2,9 +2,9 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** When you select a model nobody publishes image data about, Natively tests it once, in the background, by showing it a generated image with a number and checking the number comes back. The result is saved and decides whether that model gets screenshots.
+**Goal:** When you select a model nobody publishes image data about, Vexl tests it once, in the background, by showing it a generated image with a number and checking the number comes back. The result is saved and decides whether that model gets screenshots.
 
-**Architecture:** A pure probe engine (`visionProbe.ts`) asks a model through Natively's own adapters, judged by a strict classifier (`visionProbeOutcome.ts`), using an image generated in pure Node (`visionTestImage.ts`). Results live in the phase-2 store under a new optional `tests` section and reach the resolver as a `testedVision` fact, ranked after provider data and before the name list. Direct Assist's per-provider switch is factored into one dispatcher that Direct Assist and the probe both call. Only "yes" and "no" results change behaviour; "unknown" keeps today's handling.
+**Architecture:** A pure probe engine (`visionProbe.ts`) asks a model through Vexl's own adapters, judged by a strict classifier (`visionProbeOutcome.ts`), using an image generated in pure Node (`visionTestImage.ts`). Results live in the phase-2 store under a new optional `tests` section and reach the resolver as a `testedVision` fact, ranked after provider data and before the name list. Direct Assist's per-provider switch is factored into one dispatcher that Direct Assist and the probe both call. Only "yes" and "no" results change behaviour; "unknown" keeps today's handling.
 
 **Tech Stack:** TypeScript (Electron main), Node `zlib` for PNG, esbuild per-file bundles, `node:test` `.mjs` tests against `dist-electron/`.
 
@@ -24,7 +24,7 @@
 
   Testable providers: `openai`, `claude`, `gemini`, `nvidia_nim`, `openrouter`, `fluxion`, `agentrouter`, `litellm`, `ninerouter`. Not tested: route-decided providers, Groq (its table is authoritative), Ollama (`/api/show`), custom/cURL (template).
 - Probing is off until `enableVisionProbing()` is called (ProcessingHelper does, at startup), so no test or benchmark sends a probe by accident.
-- Only one Natively dev app and one build at a time on this machine; check `uptime` and `pgrep` before starting either (memory: one app instance at a time).
+- Only one Vexl dev app and one build at a time on this machine; check `uptime` and `pgrep` before starting either (memory: one app instance at a time).
 - API keys are never printed or put on argv. Land on local `main` only. Commit trailer: `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
 - Deferred, with reasons (Task 8 records them in the design doc):
   - "Unknown and nothing else can read it → test on the spot, send only if it passes" needs rungs that send to the selected model, which is phase 5. In 3a an unknown selection behaves as today and is tested in the background.
@@ -123,7 +123,7 @@ const { classifyStreamError } = require(dist('llm/streamFallbackEngine.js'));
 
 const REFUSALS = [
   '404 No endpoints found that support image input',                        // OpenRouter, observed live 2026-10-01
-  'The selected deepseek-v4-flash model does not support image input.',     // Natively's own Direct Assist wording
+  'The selected deepseek-v4-flash model does not support image input.',     // Vexl's own Direct Assist wording
   "The current model doesn't support image input.",
   'Invalid content type. image_url is only supported by certain models.',   // OpenAI
   'This model does not support vision.',
@@ -206,7 +206,7 @@ describe('judgeProbeError', () => {
 export type ProbeOutcome = 'yes' | 'no' | 'unknown';
 
 // Each pattern is an image-specific refusal seen from a real provider, or
-// Natively's own wording. Nothing generic ("does not support", "404") belongs
+// Vexl's own wording. Nothing generic ("does not support", "404") belongs
 // here: `does not support streaming` and a retired-model 404 are not about images.
 const IMAGE_REFUSAL_PATTERNS: readonly RegExp[] = [
   /support(?:s)? image input/,                                   // OpenRouter: "No endpoints found that support image input"
@@ -685,7 +685,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 export const VISION_PROBE_QUESTION: string;
 export const VISION_PROBE_SYSTEM: string;
 export interface VisionProbeDeps {
-  /** Ask the model through Natively's own adapter. Throws on any refusal or failure. */
+  /** Ask the model through Vexl's own adapter. Throws on any refusal or failure. */
   ask: (selection: VisionQuery, imagePath: string, signal: AbortSignal) => AsyncIterable<string>;
   writeImage: (png: Buffer) => string;
   removeImage: (imagePath: string) => void;
@@ -891,7 +891,7 @@ const DEFAULT_STALE_MS = 30 * 24 * 60 * 60 * 1000;
 const MAX_REPLY_CHARS = 600;
 
 export interface VisionProbeDeps {
-  /** Ask the model through Natively's own adapter. Throws on any refusal or failure. */
+  /** Ask the model through Vexl's own adapter. Throws on any refusal or failure. */
   ask: (selection: VisionQuery, imagePath: string, signal: AbortSignal) => AsyncIterable<string>;
   writeImage: (png: Buffer) => string;
   removeImage: (imagePath: string) => void;
@@ -991,7 +991,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 
 ---
 
-### Task 6: Asking through Natively's own adapters
+### Task 6: Asking through Vexl's own adapters
 
 **Files:**
 - Modify: `electron/LLMHelper.ts`
@@ -1087,7 +1087,7 @@ describe('setModel starts a test only when it should', () => {
     ['a model the name list already knows', 'fluxion/claude-opus-5'],
     ['a direct DeepSeek model (its adapter carries no image)', 'deepseek-v4-flash'],
     ['a Groq model (its own table decides)', 'llama-3.3-70b-versatile'],
-    ['Natively', 'natively'],
+    ['Vexl', 'natively'],
   ]) {
     test(`${label}: no test`, async () => {
       const h = helper(); h.enableVisionProbing(); const seen = withAdapters(h, 'x');
@@ -1328,7 +1328,7 @@ describe('a saved test result decides the seat (phase 3)', () => {
     const h = helper({
       currentModelId: model, client: {}, openaiClient: null, claudeClient: null, groqClient: null,
       litellmClient: {}, nvidiaNimClient: {}, hasFluxionCredential: () => true, hasAgentRouterCredential: () => true,
-      codexCliConfig: { enabled: false }, isCodexAvailable: () => false, antigravityFallbackModel: () => null, hasNatively: () => false,
+      codexCliConfig: { enabled: false }, isCodexAvailable: () => false, antigravityFallbackModel: () => null, hasVexl: () => false,
       streamWithLiteLLM: stub('litellm'), streamWithNvidiaNim: stub('nvidia_nim'), streamWithFluxion: stub('fluxion'),
       streamWithAgentRouter: stub('agentrouter'), streamWithGeminiModel: stub('gemini'), ...extra,
     });

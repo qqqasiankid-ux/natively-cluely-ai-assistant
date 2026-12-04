@@ -9,6 +9,9 @@ import { embeddingSpaceKey } from '../embeddingSpace';
  */
 const SUPPORTS_DIMENSIONS = /^text-embedding-3-/;
 
+/** Same bound the sibling hosted providers use; a hung socket must not outlive the caller. */
+const REQUEST_TIMEOUT_MS = 30_000;
+
 export class OpenAIEmbeddingProvider implements IEmbeddingProvider {
   readonly name = 'openai';
   readonly dimensions: number;
@@ -91,7 +94,8 @@ export class OpenAIEmbeddingProvider implements IEmbeddingProvider {
         'Authorization': `Bearer ${this.apiKey}`,
         'Content-Type': 'application/json'
       },
-      body: this.body(text)
+      body: this.body(text),
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
     if (!res.ok) throw await this.errorFromResponse(res, 'embedding');
     const data = await res.json();
@@ -109,7 +113,8 @@ export class OpenAIEmbeddingProvider implements IEmbeddingProvider {
         'Authorization': `Bearer ${this.apiKey}`,
         'Content-Type': 'application/json'
       },
-      body: this.body(texts)
+      body: this.body(texts),
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
     if (!res.ok) throw await this.errorFromResponse(res, 'batch embedding');
     const data = await res.json();

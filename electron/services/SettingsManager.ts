@@ -1,15 +1,20 @@
-import { app } from 'electron';
+import { app, safeStorage } from 'electron';
 import fs from 'fs';
 import path from 'path';
+import { saveSecretJson, loadSecretJson, removeSecretFile } from './calendar/providers/secureFile';
+
+// Secrets never go in settings.json (plain JSON). They live in a safeStorage file
+// (Keychain on macOS, DPAPI on Windows), the way Calendar and connector tokens do,
+// and are session-only when safeStorage is unavailable or throws.
+const SECRET_KEYS = ['hindsightApiKey', 'stealthProxy'] as const;
+type SecretKey = typeof SECRET_KEYS[number];
+const SECRETS_FILE = 'settings-secrets.enc';
 
 export interface AppSettings {
     /** The Pro mode a Pro pack's provider rule switched off (2026-11-16): put
      *  back when the AI and speech-to-text are both on Natively API again.
      *  Cleared once used (ipcHandlers restorePackStandDown). */
     packProStandDownModeId?: string | null;
-    /** What going without Pro switched off or the trial's end removed, until
-     *  the overlay banner is closed or Pro is back (services/proStandDownNotice). */
-    proStandDownNotice?: import('./proStandDownNotice').ProStandDownNotice | null;
     /** The Calendar account name whose full-name mentions in saved notes were carried
      *  to the first name (calendarNameMigration); set once per name. */
     calendarFirstNameMigratedFor?: string;
@@ -20,7 +25,14 @@ export interface AppSettings {
     // In the future, other non-secret data like 'language' or 'theme'
     // can be moved here from CredentialsManager to allow early boot access.
     isUndetectable?: boolean;
+    /** Proxy URL used only while undetectable mode is on. Empty means direct.
+     *  socks5://127.0.0.1:1080 or http://proxy:8080. */
+    stealthProxy?: string;
     disguiseMode?: 'terminal' | 'settings' | 'activity' | 'none';
+    // One-click bundle (undetectable, activity disguise, content protection,
+    // fast response). Those settings stay independent after the toggle.
+    examMode?: boolean;
+    examDeliveryMode?: string;
     verboseLogging?: boolean;
     // Windows only, default on (explicit false opts out). A WH_KEYBOARD_LL hook
     // swallows + self-dispatches the app's own global shortcuts even when stealth
@@ -137,12 +149,11 @@ export interface AppSettings {
     codexCliModelReasoningEffort?: 'none' | 'low' | 'medium' | 'high' | 'xhigh';
     // Hindsight long-term memory server (optional, user-provisioned sidecar — Cloud OR
     // local). baseUrl empty by default → feature off. Env (HINDSIGHT_BASE_URL) overrides
-    // these for dev. apiKey only for Hindsight Cloud. autoStart/serverCommand reserved for
-    // the deferred auto-spawn follow-up (auto-start-when-installed, like Ollama).
+    // these for dev. apiKey only for Hindsight Cloud. autoStart opts into spawning the
+    // bundled launcher; settings never store a shell command.
     hindsightBaseUrl?: string;
     hindsightApiKey?: string;
     hindsightAutoStart?: boolean;
-    hindsightServerCommand?: string;
     hindsightLlmProvider?: string;
     // Explicit opt-out sentinel for "I do not want Hindsight at all". Distinct from
     // "hindsightBaseUrl is empty" — that condition means "user hasn't configured yet"
@@ -215,6 +226,10 @@ export interface AppSettings {
      *  reads, like Granola's bio. At most 600 characters; empty = not used. Pro or
      *  trial only (services/proAccess.ts); a free user's text is kept, not read. */
     userBio?: string;
+    /** BYOK-only: managed-backend fetches answered locally; funnel off. */
+    byokOnly?: boolean;
+    /** Estimated tokens one meeting may spend on AI; 0/undefined = unlimited. */
+    sessionTokenCap?: number;
     // Phase 6 — TelemetryService toggle. Defaults to true (local-only JSONL).
     // When false, no telemetry is written to disk and no sinks fire.
     telemetryEnabled?: boolean;
@@ -439,6 +454,10 @@ export class SettingsManager {
     private settingsPath: string;
     /** settings.json did not exist when this launch loaded it. */
     private freshInstall = false;
+    /** A secret changed (or plaintext awaits migration) and the secure store has not taken it. */
+    private secretsDirty = false;
+    /** Plaintext secrets read from settings.json that are still on disk until stored securely. */
+    private legacyPlain: Partial<Record<SecretKey, string>> = {};
 
     private constructor() {
         if (!app.isReady()) {
@@ -490,12 +509,14 @@ export class SettingsManager {
         const hadPreviousValue = Object.prototype.hasOwnProperty.call(this.settings, key);
         const previousValue = this.settings[key];
         this.settings[key] = value;
+        if ((SECRET_KEYS as readonly string[]).includes(key)) this.secretsDirty = true;
         if (this.saveSettings()) return true;
 
         // A write can fail even when the store loaded successfully (for example,
         // a locked Windows profile, antivirus holding the destination, or a full
         // disk). Keep the live process aligned with the last durable value so IPC
         // callers never broadcast a change that will disappear on restart.
+        if ((SECRET_KEYS as readonly string[]).includes(key)) this.secretsDirty = true; // the secure copy may hold the reverted value
         if (hadPreviousValue) {
             this.settings[key] = previousValue;
         } else {
@@ -696,7 +717,60 @@ export class SettingsManager {
             this.settings = {};
             this.settingsUnreadable = true;
         }
+        this.migrateSecrets();
         this.turnAmbientChatOffOnce();
+    }
+
+    private secretStore() {
+        const ss = safeStorage as Partial<typeof safeStorage> | undefined; // absent in stubbed test hosts
+        return {
+            userDataDir: path.dirname(this.settingsPath),
+            safeStorage: {
+                isEncryptionAvailable: () => { try { return ss?.isEncryptionAvailable?.() === true; } catch { return false; } },
+                encryptString: (plain: string) => ss!.encryptString!(plain),
+                decryptString: (enc: Buffer) => ss!.decryptString!(enc),
+            },
+        };
+    }
+
+    /** Stores the secrets securely. False = kept for this session only (nothing written). */
+    private persistSecrets(): boolean {
+        const blob: Partial<Record<SecretKey, string>> = {};
+        for (const k of SECRET_KEYS) {
+            const v = this.settings[k];
+            if (typeof v === 'string' && v) blob[k] = v;
+        }
+        try {
+            if (!Object.keys(blob).length) { removeSecretFile(this.secretStore(), SECRETS_FILE); return true; }
+            return saveSecretJson(this.secretStore(), SECRETS_FILE, blob);
+        } catch {
+            // Never log the error object's text beyond this line: it is a keystore failure, not a value.
+            console.warn('[SettingsManager] Secure storage failed; secrets kept for this session only');
+            return false;
+        }
+    }
+
+    // One-time: plaintext secrets written by older builds are stored securely and
+    // scrubbed from settings.json, but only after the secure copy is on disk, so a
+    // locked keychain never costs the user their only copy.
+    // shortcut: an unreadable secrets file is replaced by the next save (as
+    // connectionsStore does), and a value cleared while the keystore is down comes
+    // back next launch; upgrade if a keychain outage must not lose the other secret.
+    private migrateSecrets(): void {
+        const bag = this.settings as unknown as Record<string, unknown>;
+        const stored = loadSecretJson<Partial<Record<SecretKey, string>>>(this.secretStore(), SECRETS_FILE) ?? {};
+        for (const k of SECRET_KEYS) {
+            const plain = bag[k];
+            if (typeof plain === 'string' && plain) {
+                this.legacyPlain[k] = plain; // newer than the store, or equal to it after an interrupted migration
+                this.secretsDirty = true;
+            } else if (typeof stored[k] === 'string' && stored[k]) {
+                bag[k] = stored[k];
+            } else {
+                delete bag[k];
+            }
+        }
+        if (this.secretsDirty) this.saveSettings();
     }
 
     // Ambient AI Chat skips capture and STT for every meeting, and builds before
@@ -717,6 +791,13 @@ export class SettingsManager {
     // Normalize legacy screen-understanding mode values written by older builds.
     // Runs once on load; rewrites settings.json if any migration was applied.
     private migrateLegacySettings(): void {
+        // Older builds persisted an arbitrary launch command and spawned it with
+        // every stored API key. Drop it so a later save cannot keep it on disk.
+        const bag = this.settings as unknown as Record<string, unknown>;
+        if (Object.prototype.hasOwnProperty.call(bag, 'hindsightServerCommand')) {
+            delete bag.hindsightServerCommand;
+            this.saveSettings();
+        }
         const raw = this.settings.screenUnderstandingMode as unknown as string | undefined;
         if (!raw) return;
         if ((VALID_SCREEN_UNDERSTANDING_MODES as readonly string[]).includes(raw)) return;
@@ -797,9 +878,20 @@ export class SettingsManager {
             // brick the store permanently. Only the FILE is synced: fsync on a
             // directory handle is not supported on Windows, so syncing the parent
             // would break the win32 path for a guarantee we do not need here.
+            if (this.secretsDirty && this.persistSecrets()) {
+                this.secretsDirty = false;
+                this.legacyPlain = {};
+            }
+            const out: Record<string, unknown> = { ...this.settings };
+            for (const k of SECRET_KEYS) {
+                // Not securely stored => session-only, never written; except plaintext
+                // an older build left that is still unchanged (kept rather than lost).
+                const stillLegacy = this.secretsDirty && this.legacyPlain[k] !== undefined && this.legacyPlain[k] === out[k];
+                if (!stillLegacy) delete out[k];
+            }
             const fd = fs.openSync(tmpPath, 'w');
             try {
-                fs.writeFileSync(fd, JSON.stringify(this.settings, null, 2));
+                fs.writeFileSync(fd, JSON.stringify(out, null, 2));
                 fs.fsyncSync(fd);
             } finally {
                 fs.closeSync(fd);

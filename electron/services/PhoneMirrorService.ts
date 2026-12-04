@@ -82,10 +82,7 @@ export type StreamEvent =
   // The overlay's Speak button is recording the desktop mic (it reads Stop);
   // the phone's Speak chip mirrors it.
   | { type: 'recording'; active: boolean }
-  | { type: 'images'; id: string; images: PhoneAttachment[]; createdAt: string }
-  // Natively is on screen on the desktop. The phone's Show / Hide button
-  // reads it (#667). `replyTo` lists the phone requests this settles.
-  | { type: 'visibility'; visible: boolean; replyTo?: string[] };
+  | { type: 'images'; id: string; images: PhoneAttachment[]; createdAt: string };
 
 /**
  * A desktop screenshot as the phone sees it: an opaque id and a small JPEG/PNG
@@ -125,8 +122,6 @@ export type PhoneCommand =
   | { type: 'chat'; message: string }
   | { type: 'action'; action: string }
   | { type: 'screenshot' }
-  /** Show or hide Natively on the desktop, as Toggle Visibility does (#667). A state, not a toggle; `id` is answered in a later frame's replyTo. */
-  | { type: 'visibility'; visible: boolean; id?: string }
   /** Take a screenshot or photo off the overlay's tray (the phone names it by id; listeners get its path). */
   | { type: 'detach'; path: string };
 
@@ -166,6 +161,20 @@ interface PersistedMessage {
 
 /** Markdown → the page's HTML (+ the [[GIST]] line split off). See phoneMirrorMarkdown.ts. */
 export type PhoneAnswerRenderer = (markdown: string, opts?: { streaming?: boolean }) => { html: string; gist: string | null };
+
+/**
+ * Listen address for the phone-mirror HTTP/WS server.
+ * LAN mode binds every interface. Undetectable mode always stays on loopback,
+ * even when the saved LAN preference is still on — that preference is what a
+ * normal session binds, and it is not cleared here.
+ */
+export function phoneMirrorBindHost(
+  exposeOnLan: boolean,
+  undetectable: boolean,
+): '127.0.0.1' | '0.0.0.0' {
+  if (undetectable) return '127.0.0.1';
+  return exposeOnLan ? '0.0.0.0' : '127.0.0.1';
+}
 
 const DEFAULT_PORT = 4123;
 const PORT_PROBE_RANGE = 12;
@@ -254,9 +263,14 @@ export class PhoneMirrorService {
   private wss: WebSocketServer | null = null;
   private port = 0;
   // Resolved bind host for the HTTP/WS listener. '127.0.0.1' when LAN is off
-  // (loopback only), '0.0.0.0' when LAN is on (any interface). Mirrored into
-  // PhoneMirrorInfo.bindAddress so the renderer can label it.
+  // (loopback only) OR undetectable mode is on, '0.0.0.0' when LAN is on and
+  // the session is not undetectable. Mirrored into PhoneMirrorInfo.bindAddress
+  // so the renderer can label it.
   private bindAddress: '127.0.0.1' | '0.0.0.0' = '127.0.0.1';
+  // Latest stealth flag from setUndetectable, applied even if the settings
+  // write has not landed yet. Null until the first reconcile.
+  private forcedLoopback: boolean | null = null;
+  private bindReconcileTail: Promise<void> = Promise.resolve();
   // Phone token: LAN-scoped. Serves the phone HTML page (`/`) and authenticates
   // phone WebSocket clients. Embedded in the QR/pairing URL, which travels over
   // plaintext HTTP on the LAN when exposeOnLan is on — so it is per-session (NOT
@@ -283,10 +297,6 @@ export class PhoneMirrorService {
   private attachmentPaths: string[] = [];
   // The overlay's manual (Answer / Stop) recording, mirrored (see setRecording).
   private recording = false;
-  // The desktop's main window is on screen (#667). Null until main first
-  // reports it; a phone is then sent nothing and keeps its button hidden.
-  // Desktop state, not the server's: kept across stop/start.
-  private desktopVisible: boolean | null = null;
   private shots = new Map<string, PhoneAttachment & { fromPhone: boolean }>();
   private rateBuckets = new Map<string, { count: number; resetAt: number }>();
   private statusListeners = new Set<StatusListener>();
@@ -306,6 +316,7 @@ export class PhoneMirrorService {
   private starting: Promise<PhoneMirrorInfo> | null = null;
   // Debounce rapid connect/disconnect status events to avoid redundant QR re-renders.
   private statusDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+  private lastStatusFailureLogAt = 0;
 
   // ----- companion browser extension (v2) state -----
   // Epoch (ms) until which the one-click /pair endpoint accepts a handshake.
@@ -468,6 +479,20 @@ export class PhoneMirrorService {
     return !((this.isRunning() || this.starting !== null) && this.exposeOnLan);
   }
 
+  /**
+   * Re-bind when undetectable mode changes: stealth uses loopback + an
+   * ephemeral port, both of which only apply to a freshly opened socket.
+   * The LAN preference is not persisted here: turning stealth off binds it again.
+   */
+  reconcileUndetectableBind(undetectable: boolean): void {
+    this.forcedLoopback = undetectable;
+    this.bindReconcileTail = this.bindReconcileTail
+      .then(() => this.applyUndetectableBind())
+      .catch((err) => {
+        console.warn('[PhoneMirror] undetectable bind reconcile failed:', err);
+      });
+  }
+
   async rotateToken(): Promise<PhoneMirrorInfo> {
     // Rotate BOTH secrets — the "Rotate token" button is the single deliberate
     // reset for every paired surface. The phone token is per-session anyway; the
@@ -491,6 +516,11 @@ export class PhoneMirrorService {
     await this._teardown();
     this.statusListeners.clear();
     this.phoneCommandListeners.clear();
+  }
+
+  /** Stop the service without clearing IPC listeners — for panic recovery. */
+  async panicStop(): Promise<void> {
+    await this._teardown();
   }
 
   // ----- public publishing API (called from ipcHandlers) -----
@@ -750,21 +780,6 @@ export class PhoneMirrorService {
     if (next === this.recording) return;
     this.recording = next;
     this.broadcast({ type: 'recording', active: next });
-  }
-
-  /**
-   * Whether Natively's main window is on screen (#667), for the phone's Show /
-   * Hide button. Repeats are not re-sent unless `force` or the frame answers
-   * phone requests (`replyTo`: their ids, so a phone stops waiting even when
-   * the state did not change). Tracked while stopped, so a phone that
-   * connects later reads the right label.
-   */
-  setDesktopVisible(visible: boolean, force = false, replyTo?: string[]): void {
-    const next = visible === true;
-    const replies = Array.isArray(replyTo) ? replyTo.filter((id) => typeof id === 'string' && id.length > 0) : [];
-    if (next === this.desktopVisible && !force && replies.length === 0) return;
-    this.desktopVisible = next;
-    this.broadcast({ type: 'visibility', visible: next, ...(replies.length ? { replyTo: replies } : {}) });
   }
 
   /** The screenshots in the overlay's tray, for a question typed on the phone (the overlay then clears it). */
@@ -1445,18 +1460,22 @@ export class PhoneMirrorService {
         clients: 0,
         extensionConnected: false,
         extPairedAt: this.extPairedAt,
-        bindAddress: this.exposeOnLan ? '0.0.0.0' : '127.0.0.1',
+        bindAddress: this.currentBindHost(),
       };
       this.cachedInfo = info;
       return info;
     }
     const loopbackUrl = `http://127.0.0.1:${this.port}/?t=${this.token}`;
-    const lanUrls = this.exposeOnLan
+    // Advertise LAN URLs only for a socket that is actually on 0.0.0.0.
+    // Undetectable mode keeps the LAN preference but binds loopback, and a
+    // LAN QR for that socket would be unreachable (and discoverable).
+    const onLan = this.bindAddress === '0.0.0.0';
+    const lanUrls = onLan
       ? getLanIPs().map((ip) => `http://${ip}:${this.port}/?t=${this.token}`)
       : [];
     // If LAN is on, only advertise a real LAN URL — falling back to 127.0.0.1
     // would print a QR code the phone cannot reach (loopback ≠ phone).
-    const primaryUrl = this.exposeOnLan ? lanUrls[0] || null : loopbackUrl;
+    const primaryUrl = onLan ? lanUrls[0] || null : loopbackUrl;
     let qrDataUrl: string | null = null;
     if (primaryUrl) {
       if (this.cachedQrUrl === primaryUrl && this.cachedQrDataUrl) {
@@ -1497,6 +1516,31 @@ export class PhoneMirrorService {
 
   // ----- internals -----
 
+  private readUndetectableSetting(): boolean {
+    try {
+      return SettingsManager.getInstance().get('isUndetectable') === true;
+    } catch {
+      return false;
+    }
+  }
+
+  private currentBindHost(exposeOnLan = this.exposeOnLan): '127.0.0.1' | '0.0.0.0' {
+    const undetectable = this.forcedLoopback ?? this.readUndetectableSetting();
+    return phoneMirrorBindHost(exposeOnLan, undetectable);
+  }
+
+  private async applyUndetectableBind(): Promise<void> {
+    if (this.starting) {
+      try {
+        await this.starting;
+      } catch {
+        return;
+      }
+    }
+    if (!this.isRunning()) return;
+    await this.restart({ exposeOnLan: this.exposeOnLan, persist: false });
+  }
+
   private async _start(exposeOnLan: boolean, persistEnabled: boolean): Promise<PhoneMirrorInfo> {
     this.exposeOnLan = exposeOnLan;
     // Phone token: fresh per session. It rides the LAN in a plaintext QR URL, so a
@@ -1508,8 +1552,9 @@ export class PhoneMirrorService {
     this.extToken = loadOrCreatePersistedExtToken();
     this.invalidateQrCache();
 
-    const host = exposeOnLan ? '0.0.0.0' : '127.0.0.1';
-    const basePort = DEFAULT_PORT;
+    const host = this.currentBindHost(exposeOnLan);
+    const undetectable = this.forcedLoopback ?? this.readUndetectableSetting();
+    const basePort = undetectable ? 0 : DEFAULT_PORT;
     const server = http.createServer((req, res) => this.handleHttp(req, res));
     server.on('clientError', (_err, socket) => {
       try {
@@ -1947,7 +1992,14 @@ export class PhoneMirrorService {
       res.end();
       return;
     }
-    res.end(refused ? PHONE_MIRROR_HTML.replace('<html lang="en">', '<html lang="en" data-link="refused">') : PHONE_MIRROR_HTML);
+    let html = PHONE_MIRROR_HTML;
+    if (this.forcedLoopback ?? this.readUndetectableSetting()) {
+      html = html
+        .replace(/<svg class="brand-mark"[\s\S]*?<\/svg>/, '<span>Notes</span>')
+        .replace(/natively/gi, 'Notes');
+    }
+    if (refused) html = html.replace('<html lang="en">', '<html lang="en" data-link="refused">');
+    res.end(html);
   }
 
   /**
@@ -2119,9 +2171,6 @@ export class PhoneMirrorService {
       ws.send(JSON.stringify({ type: 'attachments', items: this.attachments }));
       // Likewise, so a phone that reconnects never keeps reading Stop.
       ws.send(JSON.stringify({ type: 'recording', active: this.recording }));
-      if (this.desktopVisible !== null) {
-        ws.send(JSON.stringify({ type: 'visibility', visible: this.desktopVisible }));
-      }
     } catch (_) {
       /* client may be gone already */
     }
@@ -2194,9 +2243,6 @@ export class PhoneMirrorService {
           validated = { type: 'action', action: c.action };
         } else if (c.type === 'screenshot') {
           validated = { type: 'screenshot' };
-        } else if (c.type === 'visibility' && typeof c.visible === 'boolean') {
-          validated = { type: 'visibility', visible: c.visible };
-          if (typeof c.id === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(c.id)) validated.id = c.id;
         } else if (c.type === 'detach' && typeof c.id === 'string' && /^[0-9a-f-]{36}$/.test(c.id)) {
           // The phone only ever knows ids; the path stays on this side.
           const path = this.shotPath(c.id);
@@ -2337,7 +2383,19 @@ export class PhoneMirrorService {
     if (this.statusDebounceTimer !== null) clearTimeout(this.statusDebounceTimer);
     this.statusDebounceTimer = setTimeout(async () => {
       this.statusDebounceTimer = null;
-      const info = prebuilt || (await this.snapshot());
+      let info = prebuilt;
+      if (!info) {
+        // A rejection here has no caller: every connect/disconnect would be an
+        // unhandledRejection, and main.ts gives up at 5 in a minute.
+        try { info = await this.snapshot(); } catch (e) {
+          const now = Date.now();
+          if (now - this.lastStatusFailureLogAt >= 60_000) {
+            this.lastStatusFailureLogAt = now;
+            console.warn('[PhoneMirror] status snapshot failed; listeners not notified:', (e as Error)?.message);
+          }
+          return;
+        }
+      }
       for (const l of this.statusListeners) {
         try {
           l(info);
@@ -2607,7 +2665,12 @@ function rankLanIp(name: string, ip: string): number {
 
 function getLanIPs(): string[] {
   const candidates: { ip: string; name: string }[] = [];
-  const ifaces = os.networkInterfaces();
+  // Throws on some Windows setups (uv_interface_addresses): no LAN URL beats a rejected status emit.
+  let ifaces: ReturnType<typeof os.networkInterfaces>;
+  try { ifaces = os.networkInterfaces(); } catch (e) {
+    console.warn('[PhoneMirror] Could not enumerate network interfaces:', (e as Error)?.message);
+    return [];
+  }
   for (const [name, list] of Object.entries(ifaces)) {
     if (!list) continue;
     if (VIRTUAL_IFACE_RE.test(name)) continue;
@@ -2635,7 +2698,8 @@ async function listenWithProbe(
   basePort: number,
   range: number,
 ): Promise<number> {
-  for (let i = 0; i < range; i++) {
+  const probes = basePort === 0 ? 0 : range;
+  for (let i = 0; i < probes; i++) {
     const port = basePort + i;
     const ok = await tryListen(server, host, port);
     if (ok) return port;

@@ -2,6 +2,7 @@ import React from "react";
 import { motion } from "framer-motion";
 import nativelyLogo from "../assets/logo.webp";
 import { getModifierSymbol } from "../utils/platformUtils";
+import { brandOrNeutral } from '../lib/brandLabel.ts';
 
 const DARK_GLASS = {
   background: "linear-gradient(160deg, rgba(90,90,108,0.88) 0%, rgba(55,55,70,0.93) 50%, rgba(36,36,50,0.97) 100%)",
@@ -65,7 +66,7 @@ const NativelyInterfaceCard = ({ className = "", isMobile = false, isStatic = fa
             {/* Logo */}
             <div className="w-8 h-8 rounded-full flex items-center justify-center relative overflow-hidden" style={DARK_GLASS}>
               {GLOSS}
-              <img src={nativelyLogo} alt="Natively" className="w-[28px] h-[28px] object-contain relative" draggable={false} />
+              <img src={nativelyLogo} alt={brandOrNeutral('Natively')} className="w-[28px] h-[28px] object-contain relative" draggable={false} />
             </div>
 
             {/* Hide */}
@@ -172,7 +173,7 @@ const NativelyInterfaceCard = ({ className = "", isMobile = false, isStatic = fa
                     for Assist
                   </span>
                 ) : (
-                  "Ask anything — Natively knows your resume and this company..."
+                  "Ask anything — " + brandOrNeutral('Natively') + " knows your resume and this company..."
                 )}
               </div>
             </div>
@@ -191,7 +192,7 @@ const NativelyInterfaceCard = ({ className = "", isMobile = false, isStatic = fa
                   fontFamily: "var(--font-mono, monospace)"
                 }}
               >
-                Natively AI
+                {brandOrNeutral('Natively')} AI
                 <svg width="8" height="8" viewBox="0 0 10 10" fill="none"><path d="M3 4l2 2 2-2" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" /></svg>
               </button>
               <button className="w-[26px] h-[26px] rounded-full flex items-center justify-center relative overflow-hidden border border-white/20"

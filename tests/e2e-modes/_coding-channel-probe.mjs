@@ -68,7 +68,6 @@ const chat = (message, imagePaths) => page().evaluate(async ({ message, imagePat
     // Fallback settle: resolve when tokens stop flowing for 4s.
     let last = Date.now();
     const iv = setInterval(() => {
-      if (text.length) last = last; // updated below
     }, 500);
     const origLen = { v: 0 };
     const settle = setInterval(() => {

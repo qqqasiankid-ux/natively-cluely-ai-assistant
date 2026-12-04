@@ -585,8 +585,8 @@ test('wiring: one key in use for everything, chosen in one place', () => {
   assert.match(ipc, /const \{ recheckProNow \} = require\('\.\/services\/packs\/packClockWiring'\)/);
   assert.match(read('src/components/settings/NativelyApiSettings.tsx'), /onBuy=\{\(url: string\) => openExternal\(url, 'pack'\)\}/);
   assert.match(cm, /if \(\(trimmed \|\| undefined\) !== this\.credentials\.nativelyPackApiKey\) this\.credentials\.nativelyPackInUseUntil = undefined;/);
-  assert.match(ipc, /safeHandle\('get-natively-pack-key'/);
-  assert.match(ipc, /safeHandle\('remove-natively-pack-key'/);
+  assert.match(ipc, /safeHandle\('get-app-pack-key'/);
+  assert.match(ipc, /safeHandle\('remove-app-pack-key'/);
   // the pack key itself never crosses to the renderer, only its last four
   assert.match(ipc, /last4: pack \? pack\.slice\(-4\) : null,/);
 
@@ -598,7 +598,7 @@ test('wiring: one key in use for everything, chosen in one place', () => {
   assert.match(wiring, /Symbol\.for\('natively\.packMeetingClock'\)/);
 
   const panel = read('src/components/settings/NativelyApiSettings.tsx');
-  assert.match(panel, /getNativelyUsage\(force, 'main'\)/);
+  assert.match(panel, /getUsage\(force, 'main'\)/);
   assert.match(panel, /data-held-pack/);
 });
 
@@ -650,10 +650,10 @@ test('fix 11-18: a plan licence lost while a pack is in use: the pack takes Pro 
 
 test('fix 11-18: removing the pack key takes the pack\'s Pro with it, unless the key left has Pro', () => {
   const ipc = read('electron/ipcHandlers.ts');
-  const handler = ipc.slice(ipc.indexOf("safeHandle('remove-natively-pack-key'"), ipc.indexOf('// ── Free Trial IPC'));
+  const handler = ipc.slice(ipc.indexOf("safeHandle('remove-app-pack-key'"), ipc.indexOf('// ── Free Trial IPC'));
   assert.match(handler, /if \(wasInUse\) await resyncNativelyKeyInUse\('pack key removed'\);\n\s+await dropRemovedPackPro\(cm\);/,
     'checked whether or not the pack was in use (a pack that stopped early still gave Pro)');
-  const fn = ipc.slice(ipc.indexOf('const dropRemovedPackPro = async'), ipc.indexOf("safeHandle('remove-natively-pack-key'"));
+  const fn = ipc.slice(ipc.indexOf('const dropRemovedPackPro = async'), ipc.indexOf("safeHandle('remove-app-pack-key'"));
   assert.match(fn, /if \(!licenceIsPack\(\)\) return;/, 'a plan, lifetime or Dodo licence is never touched');
   assert.match(fn, /await lm\.activateWithApiKey\(left\)/, 'Pro moves to the key left when it includes Pro');
   assert.match(fn, /if \(!moved && licenceIsPack\(\)\) \{\n\s+await lm\.deactivate\(\);[\s\S]{0,120}standDownIfNoPro\('pack key removed'\);/,

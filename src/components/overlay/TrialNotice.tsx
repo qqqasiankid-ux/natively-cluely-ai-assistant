@@ -9,6 +9,7 @@ import type { OverlayTrial } from './useOverlayTrial';
 import '../ui/OverlayBanner.css';
 import './PageContextChip.css';
 import './TrialNotice.css';
+import { brandOrNeutral } from '../../lib/brandLabel.ts';
 
 /**
  * What the meeting overlay says about the free trial that starts by itself
@@ -44,7 +45,7 @@ export const TrialNoticeBanner: React.FC<{ trial: OverlayTrial }> = ({ trial }) 
           tone="ok"
           icon={<Timer strokeWidth={2.2} />}
           title={fmt(t('Free trial started: {minutes} minutes'), { minutes: trial.minutesLeft ?? 30 })}
-          message={t("Audio and questions are processed on Natively's servers.")}
+          message={t("Audio and questions are processed on " + brandOrNeutral('Natively') + "'s servers.")}
           onDismiss={trial.dismiss}
           dismissLabel={t('Dismiss')}
           actions={ownKeys}
@@ -85,7 +86,7 @@ export const TrialNoticeBanner: React.FC<{ trial: OverlayTrial }> = ({ trial }) 
             ? t('Too many attempts. Try again later.')
             : trial.failure === 'paused'
             ? t('Free trials are not available right now. Try again later.')
-            : t('Natively could not be reached. Check your connection and try again.')}
+            : t(brandOrNeutral('Natively') + ' could not be reached. Check your connection and try again.')}
           actions={
             <>
               <OverlayBannerButton variant="primary" disabled={trial.starting} onClick={trial.startManually}>

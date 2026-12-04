@@ -3,6 +3,8 @@
 import { AppState } from "./main"
 import { LLMHelper } from "./LLMHelper"
 import { CredentialsManager } from "./services/CredentialsManager"
+import { ollamaTagFromModelId, shouldAnswerWithOllama } from "./services/ollamaAnswerOptIn.mjs"
+import { dedupeUnchangedFrames } from "./services/screen/PerceptualHash"
 import { app } from "electron"
 // import dotenv from "dotenv" // Removed static import
 
@@ -23,11 +25,16 @@ export class ProcessingHelper {
   constructor(appState: AppState) {
     this.appState = appState
 
-    // Check if user wants to use Ollama. DEVELOPMENT ONLY, like the key reads
-    // below — see that comment for why a packaged build must not consult
-    // process.env here.
-    const useOllama = !app.isPackaged && process.env.USE_OLLAMA === "true"
-    const ollamaModel = process.env.OLLAMA_MODEL // Don't set default here, let LLMHelper auto-detect
+    // Ollama opt-in works in packaged builds. USE_OLLAMA=true when the user
+    // has not saved a model, or a saved `ollama-` / `ollama:` model from
+    // Settings. API keys below stay dev-only; this flag does not.
+    let savedModel: string | undefined
+    try { savedModel = CredentialsManager.getInstance().getSavedDefaultModel() } catch { /* not ready yet */ }
+    const useOllama = shouldAnswerWithOllama({
+      useOllamaEnv: process.env.USE_OLLAMA,
+      explicitDefaultModel: savedModel,
+    })
+    const ollamaModel = ollamaTagFromModelId(savedModel) || process.env.OLLAMA_MODEL
     const ollamaUrl = process.env.OLLAMA_URL || "http://localhost:11434"
 
     if (useOllama) {
@@ -68,6 +75,17 @@ export class ProcessingHelper {
    */
   public loadStoredCredentials(): void {
     const credManager = CredentialsManager.getInstance();
+
+    // Outbound enforcement: a user-configured provider's host is allowed by
+    // construction. Register the hosts from the cURL templates once, at load.
+    try {
+      const { allowOutboundHost } = require('./utils/outboundAudit') as typeof import('./utils/outboundAudit');
+      const providers = [...(credManager.getCustomProviders?.() ?? []), ...(credManager.getCurlProviders?.() ?? [])];
+      for (const provider of providers) {
+        const match = String((provider as { curlCommand?: string }).curlCommand ?? '').match(/https?:\/\/([^/\s"'`]+)/);
+        if (match?.[1]) allowOutboundHost(match[1].split(':')[0]);
+      }
+    } catch { /* optional: enforcement is opt-in */ }
 
     const geminiKey = credManager.getGeminiApiKey();
     const groqKey = credManager.getGroqApiKey();
@@ -131,23 +149,6 @@ export class ProcessingHelper {
       this.llmHelper.setNinerouterConfig(credManager.getNinerouterApiKey() || '', ninerouterBaseURL, credManager.getNinerouterMaxTokens(), credManager.getNinerouterThinking() || null);
     }
 
-    // Without this the OpenCode clients are never constructed at startup, so a
-    // user who configured OpenCode last session has a selected model that
-    // dispatches to nothing until they re-save the card. The metadata travels
-    // WITH the key: without it the adapter cannot tell which of the four
-    // protocols serves the selected model.
-    // Go access is read from Go's usage endpoint (with each catalogue fetch,
-    // and again when a route refusal says it went stale) and persisted here,
-    // tagged with the key it is about, so a restart routes right first time.
-    this.llmHelper.setOpencodeGoAccessListener((access, apiKey) => {
-      credManager.setOpencodeGoAccess(access, apiKey);
-    });
-    const opencodeKey = credManager.getOpencodeApiKey();
-    if (opencodeKey) {
-      console.log("[ProcessingHelper] Loading stored OpenCode config from CredentialsManager");
-      this.llmHelper.setOpencodeConfig(opencodeKey, credManager.getOpencodeModelMeta(), credManager.getOpencodeGoAccess());
-    }
-
     const nativelyKey = credManager.getNativelyApiKey();
     if (nativelyKey) {
       console.log("[ProcessingHelper] Loading stored Natively API Key from CredentialsManager");
@@ -200,7 +201,12 @@ export class ProcessingHelper {
     // hydrated above, and main configured the capability store before this
     // helper existed. Before the `if`, so a later selection is tested too.
     this.llmHelper.enableVisionProbing();
-    if (defaultModel) {
+    const savedModel = credManager.getSavedDefaultModel();
+    // USE_OLLAMA with no saved model must not be replaced by the Gemini fallback.
+    // A saved cloud model still goes through setModel and wins over the env var.
+    if (shouldAnswerWithOllama({ useOllamaEnv: process.env.USE_OLLAMA, explicitDefaultModel: savedModel }) && !savedModel) {
+      console.log("[ProcessingHelper] USE_OLLAMA opt-in: keeping local Ollama (no saved model)");
+    } else if (defaultModel) {
       console.log(`[ProcessingHelper] Loading stored Default Model: ${defaultModel}`);
       const customProviders = credManager.getCustomProviders();
       const curlProviders = credManager.getCurlProviders();
@@ -243,7 +249,11 @@ export class ProcessingHelper {
       this.currentProcessingAbortController = new AbortController()
       try {
         // Generate the structured 4-phase rolling interview script
-        const rollingScript = await this.llmHelper.generateRollingScript(allPaths);
+        // Conservative dHash dedup: drop perceptually-identical duplicate
+        // screenshots from THIS request to cut vision token burn. Never drops
+        // on uncertainty; order preserved; a duplicate-free set is unchanged.
+        const dedupedPaths = await dedupeUnchangedFrames(allPaths).catch(() => allPaths);
+        const rollingScript = await this.llmHelper.generateRollingScript(dedupedPaths.length ? dedupedPaths : allPaths);
 
         const problemInfo = {
           problem_statement: rollingScript.problem_identifier_script,

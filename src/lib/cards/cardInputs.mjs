@@ -10,12 +10,11 @@
 const OWN_AI_FLAGS = [
   'hasGeminiKey', 'hasGroqKey', 'hasOpenaiKey', 'hasClaudeKey', 'hasDeepseekKey',
   'hasNvidiaNimKey', 'hasOpenrouterKey', 'hasFluxionKey', 'hasAgentRouterKey', 'hasNinerouterKey', 'hasLitellmBaseURL',
-  'hasOpencodeKey',
 ];
 
 function tierOf(plan) {
   const p = String(plan ?? '').toLowerCase();
-  return p === 'pro' || p === 'max' || p === 'ultra' || p === 'unlimited' ? p : 'other';
+  return p === 'pro' || p === 'max' || p === 'ultra' ? p : 'other';
 }
 
 /**
@@ -49,10 +48,10 @@ export function quotaCycleEnd(usage) {
 
 /**
  * @param {{ creds?: object, licence?: object, profile?: object, trialLocal?: object,
- *           extension?: object, usage?: object, lastCheckout?: object | null }} sources
+ *           extension?: object, usage?: object }} sources
  * @returns {Partial<import('../onboarding/orchestrator').UserState>}
  */
-export function cardInputsFromSources({ creds, licence, profile, trialLocal, extension, usage, lastCheckout } = {}) {
+export function cardInputsFromSources({ creds, licence, profile, trialLocal, extension, usage } = {}) {
   const patch = {};
   if (creds) {
     patch.hasNativelyKey = !!creds.hasNativelyKey;
@@ -81,10 +80,5 @@ export function cardInputsFromSources({ creds, licence, profile, trialLocal, ext
     patch.nativelyQuotaPct = quotaPercent(usage);
     patch.nativelyQuotaResetsAt = quotaCycleEnd(usage) ?? null;
   }
-  // null is an answer (no checkout yet); undefined is a source that did not answer.
-  // The purchase question needs to know the plan: pass the last checkout on only
-  // when the licence and the credentials answered in the same read, or planTier
-  // stays at its default 'free' and the card could ask someone who has paid.
-  if (lastCheckout !== undefined && licence && creds) patch.lastCheckout = lastCheckout;
   return patch;
 }

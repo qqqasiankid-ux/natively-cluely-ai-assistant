@@ -17,7 +17,6 @@
 
 import type { Ctx, StageConfig, ToasterId, UserState, Triggers } from './orchestrator';
 import { entryOf } from '../cards/cardPolicy.mjs';
-import { purchaseReasonEligible } from '../cards/purchaseReason.mjs';
 
 /**
  * Engagement policy for the review prompt, mirrored from the review ledger
@@ -68,7 +67,7 @@ const home = (ms: number): Triggers => ({
 const hasNoKeys = (s: UserState) => !s.hasNativelyKey && !s.hasOwnAiKey;
 
 /** No promotional card during a free trial, none for Max/Ultra subscribers. */
-const promoAudience = (s: UserState) => !s.hasTrialToken && s.planTier !== 'max' && s.planTier !== 'ultra' && s.planTier !== 'unlimited';
+const promoAudience = (s: UserState) => !s.hasTrialToken && s.planTier !== 'max' && s.planTier !== 'ultra';
 
 export const STAGE_ORDER: ToasterId[] = [
   'permissions',
@@ -84,7 +83,6 @@ export const STAGE_ORDER: ToasterId[] = [
   'jd_ad',
   'review_prompt',
   'support',
-  'purchase_reason',
 ];
 
 export const STAGES: StageConfig[] = [
@@ -240,19 +238,6 @@ export const STAGES: StageConfig[] = [
     customPredicate: (ctx) =>
       promoAudience(ctx.userState) && !ctx.userState.isPremium
       && (ctx.turnCount >= SUPPORT_MIN_TURNS || launchesOf(ctx) >= SUPPORT_MIN_LAUNCHES),
-  },
-
-  // ── Survey (its own spacing: 14 days apart, 3 times at most; no promo budget) ──
-  // "What's stopping you?": 2 hours after a checkout this install opened
-  // without a paid plan, while it still has none (src/lib/cards/purchaseReason.mjs).
-  // After the promos, so a promo that is due goes first; it does not spend or
-  // wait for their budget. The meeting is on the context, not the user state.
-  {
-    id: 'purchase_reason',
-    order: 16,
-    card: 'purchase_reason',
-    triggers: home(10_000),
-    customPredicate: (ctx) => purchaseReasonEligible({ ...ctx.userState, meetingActive: ctx.meetingActive }, Date.now()),
   },
 ];
 

@@ -92,13 +92,7 @@ export interface AutoAnswerEngine {
     /** A stop from a provider whose final follows it (REST, local): a hint for that final, not an endpoint (F-LAT-07). */
     onLocalSpeechEndBeforeFinal(): void;
     onLocalSpeechStart(): void;
-    /**
-     * `answersHeardSpeech`: a What-to-Answer press, which answers the interviewer
-     * speech heard so far. Returns the press number for onManualPressOutcome.
-     */
-    onManualAnswerStarted(options?: { answersHeardSpeech?: boolean }): number | void;
-    /** How that press ended. `answered` false hands the speech it took back to Auto Answer. */
-    onManualPressOutcome(press: number, answered: boolean): void;
+    onManualAnswerStarted(): void;
     ingest(segment: TranscriptSegment): void;
 }
 
@@ -253,7 +247,7 @@ export const UNAVAILABLE_AUTO_ANSWER: AutoAnswerPremium = Object.freeze({
     createEngine: (): AutoAnswerEngine => ({
         setThresholds: noop, onMeetingStart: noop, onModeChanged: noop, onMeetingStop: noop, onEngineIdle: noop,
         onProviderEndpoint: noop, onLocalSpeechEnd: noop, onLocalSpeechEndBeforeFinal: noop, onLocalSpeechStart: noop,
-        onManualAnswerStarted: noop, onManualPressOutcome: noop, ingest: noop,
+        onManualAnswerStarted: noop, ingest: noop,
     }),
     createUsageTelemetry: (): AutoAnswerUsage => ({
         meetingStarted: noop, meetingEnded: noop, observe: noop, answerShown: noop, stopAwaitingAnswer: noop,

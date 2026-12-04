@@ -57,7 +57,7 @@ The repo must be named `homebrew-tap` for `brew tap` to find it:
 
 ```bash
 gh repo create Natively-AI-assistant/homebrew-tap --public \
-  --description "Homebrew tap for Natively"
+  --description "Homebrew tap for Vexl"
 
 git clone https://github.com/Natively-AI-assistant/homebrew-tap
 cd homebrew-tap
@@ -139,7 +139,7 @@ part that actually breaks.
 
 ## Why a tap and not `homebrew/cask` directly
 
-The core `homebrew/cask` repo has a notability gate. Natively clears it
+The core `homebrew/cask` repo has a notability gate. Vexl clears it
 comfortably (2,564 stars, 588 forks against a 75-star / 30-fork threshold), and
 the app is Developer ID signed, notarized and stapled, which is the other thing
 core reviewers check. So a core submission is viable.
@@ -162,22 +162,22 @@ When you do submit to core, the same `natively.rb` is the PR — drop the
 
 `brew uninstall --cask natively` removes the app. `brew uninstall --zap` also
 removes user data. The paths are derived from Electron's `app.getName()`, which
-returns package.json's `name` (`natively`) — **not** the `Natively` product
-name — plus the `com.apple.corespeechd` app ID for the preference domain (that
+returns package.json's `name` (`natively`) — **not** the `Vexl` product
+name — plus the `ai.vexl.assistant` app ID for the preference domain (that
 app ID is unchanged by the stealth revert). The userData profile is pinned to
-`Natively` and migrated back from the 2.9.x disguise name (see
-`electron/utils/migrateUserData.ts`), so both the `Natively` dir and the 2.9.x
+`Vexl` and migrated back from the 2.9.x disguise name (see
+`electron/utils/migrateUserData.ts`), so both the `Vexl` dir and the 2.9.x
 `corespeechd` dir are zapped. Verified against a real install:
 
 ```
 ~/Library/Application Support/corespeechd
-~/Library/Application Support/Natively
+~/Library/Application Support/Vexl
 ~/Library/Application Support/natively
 ~/Library/Caches/natively
 ~/Library/Caches/natively-updater
 ~/Library/Logs/natively
-~/Library/Preferences/com.apple.corespeechd.plist
-~/Library/Saved Application State/com.apple.corespeechd.savedState
+~/Library/Preferences/ai.vexl.assistant.plist
+~/Library/Saved Application State/ai.vexl.assistant.savedState
 ```
 
 The cask also zaps the legacy `com.electron.meeting-notes` preference domain so
@@ -196,7 +196,7 @@ They stay.
 
 The cask declares `auto_updates true` because signed builds carry
 `nativelySigned` and take the real `autoUpdater.quitAndInstall()` path. Homebrew
-therefore leaves the app alone on `brew upgrade` and lets Natively update
+therefore leaves the app alone on `brew upgrade` and lets Vexl update
 itself; `brew upgrade --cask --greedy natively` forces it through Homebrew if a
 user prefers that. Without this stanza Homebrew and the in-app updater fight
 over the bundle.

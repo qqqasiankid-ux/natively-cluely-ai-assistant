@@ -34,6 +34,6 @@ describe('resolveDebugLogPath', () => {
   });
 
   test('the file name is the one users are told to send', () => {
-    assert.equal(DEBUG_LOG_FILENAME, 'natively_debug.log');
+    assert.equal(DEBUG_LOG_FILENAME, 'app_debug.log');
   });
 });

@@ -24,6 +24,15 @@ import { nativelyApiBase } from "./nativelyApiBase"
 const NATIVELY_API_URL = nativelyApiBase()
 const REVIEW_STATE_FILE = "review-state.json"
 
+function undetectableMode(): boolean {
+    try {
+        const { SettingsManager } = require("./SettingsManager") as typeof import("./SettingsManager")
+        return SettingsManager.getInstance().get("isUndetectable") === true
+    } catch {
+        return false
+    }
+}
+
 // Pure eligibility logic is in ReviewPromptLogic.ts (testable without Electron),
 // which also OWNS the thresholds. This file previously redeclared all four as
 // private copies; three were never read, and the fourth silently duplicated the
@@ -243,7 +252,7 @@ export class ReviewService {
     async syncWithBackend(apiKey: string | null, hardwareId: string | null): Promise<void> {
         try {
             const headers: Record<string, string> = {}
-            if (apiKey) headers["x-natively-key"] = apiKey
+            if (apiKey) headers[undetectableMode() ? "x-app-key" : "x-natively-key"] = apiKey
             const params = new URLSearchParams()
             if (hardwareId) params.set("hwid", hardwareId)
             const url = `${NATIVELY_API_URL}/api/reviews/prompt-state?${params}`
@@ -281,7 +290,7 @@ export class ReviewService {
     async reportUsage(apiKey: string | null, hardwareId: string | null, usageMs: number): Promise<void> {
         try {
             const headers: Record<string, string> = { "Content-Type": "application/json" }
-            if (apiKey) headers["x-natively-key"] = apiKey
+            if (apiKey) headers[undetectableMode() ? "x-app-key" : "x-natively-key"] = apiKey
             await fetch(`${NATIVELY_API_URL}/api/reviews/prompt-state`, {
                 method: "POST",
                 headers,
@@ -301,7 +310,7 @@ export class ReviewService {
     async reportEvent(apiKey: string | null, hardwareId: string | null, event: Record<string, unknown>): Promise<void> {
         try {
             const headers: Record<string, string> = { "Content-Type": "application/json" }
-            if (apiKey) headers["x-natively-key"] = apiKey
+            if (apiKey) headers[undetectableMode() ? "x-app-key" : "x-natively-key"] = apiKey
             await fetch(`${NATIVELY_API_URL}/api/reviews/prompt-state`, {
                 method: "POST",
                 headers,
@@ -325,7 +334,7 @@ export class ReviewService {
     }): Promise<{ ok: boolean; id?: string; error?: string; status?: number }> {
         try {
             const headers: Record<string, string> = { "Content-Type": "application/json" }
-            if (apiKey) headers["x-natively-key"] = apiKey
+            if (apiKey) headers[undetectableMode() ? "x-app-key" : "x-natively-key"] = apiKey
             const body = JSON.stringify({ ...payload, hardware_id: hardwareId })
             const res = await this.fetchWithRetry(`${NATIVELY_API_URL}/api/reviews`, {
                 method: "POST",
@@ -353,7 +362,7 @@ export class ReviewService {
     }): Promise<{ ok: boolean; error?: string; status?: number }> {
         try {
             const headers: Record<string, string> = { "Content-Type": "application/json" }
-            if (apiKey) headers["x-natively-key"] = apiKey
+            if (apiKey) headers[undetectableMode() ? "x-app-key" : "x-natively-key"] = apiKey
             const body = JSON.stringify({ ...payload, hardware_id: hardwareId })
             const res = await this.fetchWithRetry(`${NATIVELY_API_URL}/api/reviews/${reviewId}/testimonial-details`, {
                 method: "PATCH",
@@ -375,7 +384,7 @@ export class ReviewService {
     async getPromptState(apiKey: string | null, hardwareId: string | null): Promise<{ ok: boolean; state?: ReviewPromptLocalState; eligible?: boolean; reason?: string }> {
         try {
             const headers: Record<string, string> = {}
-            if (apiKey) headers["x-natively-key"] = apiKey
+            if (apiKey) headers[undetectableMode() ? "x-app-key" : "x-natively-key"] = apiKey
             const params = new URLSearchParams()
             if (hardwareId) params.set("hwid", hardwareId)
             const url = `${NATIVELY_API_URL}/api/reviews/prompt-state?${params}`

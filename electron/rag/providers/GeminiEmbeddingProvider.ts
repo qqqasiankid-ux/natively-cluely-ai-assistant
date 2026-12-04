@@ -36,6 +36,8 @@ const KEY_COOLDOWN_MS = Number(process.env.NATIVELY_GEMINI_EMBED_COOLDOWN_MS) ||
 // budget must exceed that or an all-keys-hot pool never drains — set to 75s.
 // Bounded so a persistent multi-minute outage still eventually degrades gracefully.
 const MAX_COOLDOWN_WAIT_MS = Number(process.env.NATIVELY_GEMINI_EMBED_MAX_WAIT_MS) || 75_000;
+// Per-attempt network timeout; retry count is still bounded separately.
+const REQUEST_TIMEOUT_MS = 30_000;
 
 export class GeminiEmbeddingProvider implements IEmbeddingProvider {
   readonly name = 'gemini';
@@ -178,7 +180,12 @@ export class GeminiEmbeddingProvider implements IEmbeddingProvider {
       }
       let res: Response;
       try {
-        res = await fetch(url, { method: 'POST', headers: this.headersFor(idx), body: JSON.stringify(body) });
+        res = await fetch(url, {
+          method: 'POST',
+          headers: this.headersFor(idx),
+          body: JSON.stringify(body),
+          signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+        });
       } catch (e: any) {
         // Network error is not key-specific — surface it (serial backoff retries).
         throw new Error(`Gemini v2 ${method} network error: ${e?.message || e}`);
@@ -239,6 +246,9 @@ export class GeminiEmbeddingProvider implements IEmbeddingProvider {
   private validateVector(values: unknown, ctx: string): number[] {
     if (!Array.isArray(values) || values.length !== this.dimensions) {
       throw new Error(`Gemini v2 ${ctx}: expected ${this.dimensions}-dim array, got ${Array.isArray(values) ? values.length : typeof values}`);
+    }
+    if (!values.every((value) => typeof value === 'number' && Number.isFinite(value))) {
+      throw new Error(`Gemini v2 ${ctx}: expected ${this.dimensions}-dim finite-number array, got non-finite number`);
     }
     return values as number[];
   }
@@ -326,9 +336,11 @@ export class GeminiEmbeddingProvider implements IEmbeddingProvider {
         const msg = String(e?.message || e);
         const isTransient = / 429 | 503 |RESOURCE_EXHAUSTED|UNAVAILABLE/.test(msg) || /\b(429|503)\b/.test(msg);
         if (!isTransient || attempt >= maxRetries) throw e;
-        // 0.5s, 1s, 2s, 4s — bounded so the serial drain can't stall the
-        // whole re-index for minutes on a persistent outage.
-        const delayMs = Math.min(4000, 500 * 2 ** attempt);
+        // 0.5s, 1s, 2s, 4s + up to +25% jitter — bounded so the serial drain
+        // can't stall the whole re-index for minutes on a persistent outage.
+        const baseDelay = Math.min(4000, 500 * 2 ** attempt);
+        const jitter = Math.floor(Math.random() * (baseDelay * 0.25 + 1));
+        const delayMs = Math.min(4000, baseDelay + jitter);
         attempt++;
         console.warn(`[GeminiEmbeddingProvider] serial embed transient failure (attempt ${attempt}/${maxRetries}), backing off ${delayMs}ms: ${msg}`);
         await new Promise(r => setTimeout(r, delayMs));

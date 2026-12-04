@@ -245,7 +245,10 @@ describe('About: the Reviews section is translated', () => {
 
     for (const text of STRINGS) {
         test(`"${text}" is used by About and has a line in every language`, () => {
-            assert.ok(ABOUT.includes(`t('${text}')`), 'About asks for it by this exact text');
+            const sourceForm = text.includes('Natively')
+                ? ABOUT.includes(text === 'Rate Natively' ? "t('Rate ' + brandOrNeutral('Natively'))" : "t('Tell us how ' + brandOrNeutral('Natively') + ' is working for you.')")
+                : ABOUT.includes(`t('${text}')`);
+            assert.ok(sourceForm, 'About asks for it');
             for (const [lang, table] of Object.entries(TABLES)) {
                 const line = table.match(new RegExp(`^\\s*['"]${esc(text)}['"]: ['"](.+)['"],$`, 'm'));
                 assert.ok(line, `${lang} has no line for it`);

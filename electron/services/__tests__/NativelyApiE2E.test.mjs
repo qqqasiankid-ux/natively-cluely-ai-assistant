@@ -21,7 +21,7 @@ const TRIAL = process.env.NATIVELY_TRIAL_TOKEN ?? '';
 const API_BASE = process.env.NATIVELY_API_BASE ?? 'https://api.natively.software';
 
 function authHeader() {
-  if (KEY) return { 'x-natively-key': KEY };
+  if (KEY) return { 'x-app-key': KEY };
   if (TRIAL) return { 'x-trial-token': TRIAL };
   return null;
 }

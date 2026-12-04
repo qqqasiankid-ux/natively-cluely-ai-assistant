@@ -1,9 +1,46 @@
-import { defineConfig } from 'vite'
+import { defineConfig, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import path from 'path'
 import { execFileSync } from 'node:child_process'
 import { version } from './package.json'
-import { cspInlineScriptHashes } from './scripts/lib/csp-inline-script-hashes.mjs'
+import { stampInlineScriptCsp } from './scripts/cspInlineScripts.mjs'
+
+// script-src has no 'unsafe-inline'. Hash inline scripts (boot + dev refresh preamble).
+function cspInlineScriptHashes(): Plugin {
+    return {
+        name: 'csp-inline-script-hashes',
+        enforce: 'post',
+        transformIndexHtml: {
+            order: 'post',
+            handler(html) {
+                return stampInlineScriptCsp(html);
+            },
+        },
+    };
+}
+
+// Product brand shown to the user. Separate from the on-disk stealth alias
+// (scripts/disguise-name.cjs). KEEP IN SYNC with scripts/brand-name.cjs.
+const BRAND_NAME = 'Vexl';
+
+// The renderer's copy still says "Natively" in ~1,200 places. Rewriting the
+// word at build time (and in dev) rebrands every surface — onboarding, settings,
+// guides, errors, alt text, prompts — without touching identifiers, file names,
+// lowercase domains/keys (`natively.software`, `natively_sk_`), `NATIVELY_*`
+// env vars, or the tests that pin the source strings. The negative lookahead
+// keeps `Natively-AI-assistant` and `NativelyInterface` intact.
+function brandRendererText(): Plugin {
+    const BRANDED = /Natively(?![\w-])/g;
+    return {
+        name: 'brand-renderer-text',
+        enforce: 'pre',
+        transform(code, id) {
+            if (!id.includes('/src/') || id.includes('__tests__')) return null;
+            if (!/\.[cm]?[jt]sx?$/.test(id) || !code.includes('Natively')) return null;
+            return { code: code.replace(BRANDED, BRAND_NAME), map: null };
+        },
+    };
+}
 
 // Inject version so the React frontend can read it via import.meta.env.VITE_APP_VERSION
 process.env.VITE_APP_VERSION = version;
@@ -36,9 +73,7 @@ process.env.VITE_BUILD_COMMIT = buildCommit.startsWith('unknown')
 
 // https://vitejs.dev/config/
 export default defineConfig({
-    // Built pages: script-src lists the inline theme script's hash instead of
-    // 'unsafe-inline' (audit 2026-12-02). See scripts/lib/csp-inline-script-hashes.mjs.
-    plugins: [react(), cspInlineScriptHashes()],
+    plugins: [brandRendererText(), react(), cspInlineScriptHashes()],
     base: './', // Use relative paths for Electron
     resolve: {
         alias: {
@@ -60,9 +95,6 @@ export default defineConfig({
             ignored: [
                 '**/.claude/worktrees/**',
                 '**/.code-review-graph/**',
-                // dev:agent's userData (DB, logs, caches) lives here and is
-                // written all meeting long; watching it starves the dev server.
-                '**/.agent/**',
                 '**/dist-electron/**',
                 '**/release/**',
                 // Browser extension has its own esbuild pipeline

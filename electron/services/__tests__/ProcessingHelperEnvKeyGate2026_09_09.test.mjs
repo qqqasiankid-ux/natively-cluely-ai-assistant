@@ -47,9 +47,11 @@ test('the constructor env-key reads are gated on app.isPackaged', () => {
   }
 });
 
-test('the Ollama env toggle is also gated on app.isPackaged', () => {
-  assert.match(constructorBody, /!app\.isPackaged\s*&&\s*process\.env\.USE_OLLAMA/,
-    'USE_OLLAMA must not be honored in a packaged build');
+test('USE_OLLAMA opts in on packaged builds, and a saved Ollama model does too', () => {
+  assert.doesNotMatch(constructorBody, /!app\.isPackaged\s*&&\s*process\.env\.USE_OLLAMA/,
+    'the packaged-build gate must not block local Ollama');
+  assert.match(constructorBody, /shouldAnswerWithOllama\(/);
+  assert.match(constructorBody, /process\.env\.USE_OLLAMA/);
 });
 
 test('dotenv itself stays dev-only (unchanged baseline)', () => {

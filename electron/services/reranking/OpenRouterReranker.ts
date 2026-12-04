@@ -39,6 +39,15 @@
 import { e2eLocalTestHeaderFor } from '../../rag/e2eLocalTest';
 import type { RerankSeamPort } from './RerankerRegistry';
 
+function undetectableMode(): boolean {
+  try {
+    const { SettingsManager } = require('../SettingsManager') as typeof import('../SettingsManager');
+    return SettingsManager.getInstance().get('isUndetectable') === true;
+  } catch {
+    return false;
+  }
+}
+
 const DEFAULT_BASE_URL = 'https://openrouter.ai/api/v1';
 
 /**
@@ -231,9 +240,11 @@ export class OpenRouterReranker implements RerankSeamPort {
             // The key goes in a header and nowhere else. Never a URL, never a log.
             ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
             // OpenRouter attributes traffic with these. Other providers ignore
-            // them, so they are harmless to send unconditionally.
-            'HTTP-Referer': 'https://natively.software',
-            'X-Title': 'Natively',
+            // them, so they are harmless when sent; undetectable mode omits them.
+            ...(undetectableMode() ? {} : {
+              'HTTP-Referer': 'https://natively.software',
+              'X-Title': 'Natively',
+            }),
             // Only when `base` IS the natively API, and only under the E2E gate.
             ...e2eLocalTestHeaderFor(base),
           },

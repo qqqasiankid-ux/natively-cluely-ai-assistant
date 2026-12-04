@@ -5,6 +5,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import { RECOGNITION_LANGUAGES, EnglishVariant } from '../config/languages';
 import { getSttContextTerms, googleSpeechContexts } from './sttContextTerms';
+import { backoffDelayMs } from '../utils/retry';
 
 /**
  * GoogleSTT
@@ -268,6 +269,8 @@ export class GoogleSTT extends EventEmitter {
         this.modelDowngraded = false;
         this.writeCount = 0;
         this.droppedWriteLogged = false;
+        this.connectFailures = 0;
+        this.reconnectNotBefore = 0;
 
         if (this.isAuthFatal) {
             console.warn(
@@ -373,6 +376,16 @@ export class GoogleSTT extends EventEmitter {
     private isConnecting = false;
     private lastConnectAttempt = 0;
 
+    // write()-driven lazy reconnect: consecutive streams that failed without
+    // delivering anything. Backoff (jittered, 1 s doubling to 30 s) between
+    // them; MAX_CONNECT_FAILURES ends in one terminal error. Reset by a
+    // transcript, Google's benign idle timeout, a stream that lived long
+    // enough to be healthy, or a fresh start().
+    private connectFailures = 0;
+    private reconnectNotBefore = 0;
+    private static readonly MAX_CONNECT_FAILURES = 8;
+    private static readonly HEALTHY_STREAM_MS = 30_000;
+
     // Google's streamingRecognize hard-kills any stream after 305 seconds.
     // We proactively restart at 4:30 (270s) to prevent the forced close from
     // causing a 1-second gap in transcription during long interviews.
@@ -391,6 +404,12 @@ export class GoogleSTT extends EventEmitter {
             if (buf[i] !== 0) return false;
         }
         return true;
+    }
+
+    /** One second since the last attempt, and past the backoff the last failure set. */
+    private canLazyConnect(): boolean {
+        const now = Date.now();
+        return now - this.lastConnectAttempt > 1000 && now >= this.reconnectNotBefore;
     }
 
     public write(audioData: Buffer): void {
@@ -435,7 +454,7 @@ export class GoogleSTT extends EventEmitter {
             if (this.buffer.length > 500) this.buffer.shift(); // Cap buffer size
 
             if (!this.isConnecting) {
-                if (Date.now() - this.lastConnectAttempt > 1000) {
+                if (this.canLazyConnect()) {
                     console.log(`[GoogleSTT/${this.label}] Stream not ready (write #${this.writeCount}). Lazy connecting on new audio...`);
                     this.startStream();
                 }
@@ -451,7 +470,7 @@ export class GoogleSTT extends EventEmitter {
             if (this.buffer.length > 500) this.buffer.shift(); // Cap buffer size
 
             if (!this.isConnecting) {
-                if (Date.now() - this.lastConnectAttempt > 1000) {
+                if (this.canLazyConnect()) {
                     console.log(`[GoogleSTT/${this.label}] Stream destroyed (write #${this.writeCount}). Lazy reconnecting...`);
                     this.startStream();
                 }
@@ -645,6 +664,7 @@ export class GoogleSTT extends EventEmitter {
                     || /Audio Timeout Error/i.test(err.message || '');
                 if (isIdleTimeout) {
                     console.warn(`[GoogleSTT/${this.label}] Stream idle-timed-out (Google's 10s no-audio limit), reconnecting on next chunk.`);
+                    this.connectFailures = 0; // Google answered: the network is fine
                     return;
                 }
 
@@ -685,6 +705,23 @@ export class GoogleSTT extends EventEmitter {
                     (typeof grpcCode === 'number' && GoogleSTT.PERMANENT_GRPC_CODES.has(grpcCode)) ||
                     GoogleSTT.isAuthResolutionFailure(err, grpcCode);
 
+                // A retryable failure: back off the next lazy reconnect, and give up
+                // (terminal) after MAX_CONNECT_FAILURES in a row.
+                let exhausted = false;
+                if (!isPermanent) {
+                    if (Date.now() - this.lastConnectAttempt > GoogleSTT.HEALTHY_STREAM_MS) this.connectFailures = 0;
+                    exhausted = ++this.connectFailures >= GoogleSTT.MAX_CONNECT_FAILURES;
+                    this.reconnectNotBefore = Date.now() + backoffDelayMs(this.connectFailures - 1, 1_000, 30_000);
+                    if (exhausted) {
+                        console.error(`[GoogleSTT/${this.label}] ${this.connectFailures} streams failed in a row — giving up until the next start(). No further retries.`);
+                        this.isFatalError = true;
+                        if (this.proactiveRestartTimer) {
+                            clearTimeout(this.proactiveRestartTimer);
+                            this.proactiveRestartTimer = null;
+                        }
+                    }
+                }
+
                 if (isPermanent) {
                     // Permanent failure — stop the write()-driven reconnect loop. Without this
                     // guard, a misconfigured Google project (e.g. Speech API not enabled →
@@ -712,11 +749,15 @@ export class GoogleSTT extends EventEmitter {
                 // terminal: main used to count it as one retryable error while
                 // this stream never retried again, leaving "reconnecting" up for
                 // the rest of the meeting. Everything else passes through.
+                // main.ts strips the listeners when it tears a channel down; a late
+                // stream error then has nobody to tell, and an unheard 'error' emit
+                // throws out of this gRPC callback as an uncaughtException.
+                if (this.listenerCount('error') === 0) return;
                 this.emit(
                     'error',
                     GoogleSTT.isAuthResolutionFailure(err, grpcCode)
                         ? GoogleSTT.credentialsUnavailableError(err)
-                        : isPermanent
+                        : isPermanent || exhausted
                             ? Object.assign(err instanceof Error ? err : new Error(String((err as any)?.message ?? err)), { terminal: true })
                             : err,
                 );
@@ -736,6 +777,7 @@ export class GoogleSTT extends EventEmitter {
                 this.stream = null;
             })
             .on('data', (data: any) => {
+                this.connectFailures = 0; // the stream works
                 if (data.results[0] && data.results[0].alternatives[0]) {
                     const result = data.results[0];
                     const alt = result.alternatives[0];

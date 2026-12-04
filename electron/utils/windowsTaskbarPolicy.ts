@@ -24,7 +24,7 @@
 export type DisguiseModeId = 'terminal' | 'settings' | 'activity' | 'none';
 
 /** Must equal package.json build.appId (the NSIS shortcut AppUserModelID). */
-export const WINDOWS_APP_USER_MODEL_ID = 'com.apple.corespeechd';
+export const WINDOWS_APP_USER_MODEL_ID = 'ai.vexl.assistant';
 
 const DISGUISE_MODES: readonly DisguiseModeId[] = ['none', 'terminal', 'settings', 'activity'];
 
@@ -39,7 +39,7 @@ export const LEGACY_LOGIN_ITEM_NAMES: readonly string[] = DISGUISE_MODES.map(
 // dev run had stamped it with the production ID, the taskbar resolved the
 // INSTALLED app's button to that shortcut and drew Electron's icon.
 export function appUserModelIdForDisguise(mode: DisguiseModeId, isPackaged: boolean): string {
-  const id = mode === 'none' ? WINDOWS_APP_USER_MODEL_ID : `com.natively.assistant.${mode}`;
+  const id = mode === 'none' ? WINDOWS_APP_USER_MODEL_ID : `${WINDOWS_APP_USER_MODEL_ID}.${mode}`;
   return isPackaged ? id : `${id}.dev`;
 }
 

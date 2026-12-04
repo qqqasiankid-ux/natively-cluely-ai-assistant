@@ -86,8 +86,7 @@ describe('generateJudgeVerdict ladder', () => {
   test('a superseded verdict aborts the rung in flight: the signal reaches every provider call', () => {
     assert.match(JUDGE, /opts: \{ signal\?: AbortSignal \}/);
     assert.match(JUDGE, /abortSignal: signal/, 'Gemini');
-    // `maxRetries: 0` rides along since 2026-12-02 (JudgeSkipsRefusedKeys2026_12_02).
-    assert.ok((JUDGE.match(/\{ signal(?:, maxRetries: 0)? \}/g) || []).length >= 4, 'Groq, OpenAI, DeepSeek and Claude pass the signal');
+    assert.ok((JUDGE.match(/\{ signal \}/g) || []).length >= 4, 'Groq, OpenAI, DeepSeek and Claude pass the signal');
   });
 });
 

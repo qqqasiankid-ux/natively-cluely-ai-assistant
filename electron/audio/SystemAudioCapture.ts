@@ -200,7 +200,9 @@ export class SystemAudioCapture extends EventEmitter {
                             if (this._teardownPromise === retire) this._teardownPromise = null;
                         });
                     }
-                    this.emit('error', err);
+                    // destroy() strips the listeners; an unheard 'error' emit throws out of the native
+                    // callback (uncaughtException), so a late platform error is only logged (above).
+                    if (this.listenerCount('error') > 0) this.emit('error', err);
                     return;
                 }
                 if (chunk && chunk.length > 0) {

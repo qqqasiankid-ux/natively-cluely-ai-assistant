@@ -19,6 +19,7 @@ import { X, ArrowRight } from 'lucide-react';
 import { GenieModal } from './ui/GenieModal';
 import { useResolvedTheme } from '../hooks/useResolvedTheme';
 import supportArt from '../assets/cards/support.jpg';
+import { brandOrNeutral } from '../lib/brandLabel.ts';
 
 const SUPPORT_URL = 'https://buymeacoffee.com/evinjohnn';
 
@@ -180,7 +181,7 @@ export const SupportToaster: React.FC<SupportToasterProps> = ({ isOpen, onDismis
             fontSize: '12px', fontWeight: 500, letterSpacing: '-0.005em',
             color: INK.quiet, margin: '0 0 22px',
           }}>
-            Support Natively
+            Support {brandOrNeutral('Natively')}
           </motion.div>
 
           {/*
@@ -203,7 +204,7 @@ export const SupportToaster: React.FC<SupportToasterProps> = ({ isOpen, onDismis
             color: INK.body, margin: 0, maxWidth: '300px',
             textWrap: 'pretty',
           } as React.CSSProperties}>
-            Natively is built and maintained by one developer. If it's part
+            {brandOrNeutral('Natively')} is built and maintained by one developer. If it's part
             of your daily workflow, your support keeps it moving forward.
           </motion.p>
 

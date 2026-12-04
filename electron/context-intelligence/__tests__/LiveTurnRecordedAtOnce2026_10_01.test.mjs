@@ -65,7 +65,13 @@ describe('recordLiveTurn', () => {
     };
   };
   const engine = () => Object.assign(Object.create(IntelligenceEngine.prototype), { conversationSessionId: () => SESSION });
-  const shot = () => { const p = path.join(userData, `live-${++n}.png`); fs.writeFileSync(p, renderDigitsPng(String(3000 + n))); return p; };
+  const shot = () => {
+    const dir = path.join(userData, 'screenshots');
+    fs.mkdirSync(dir, { recursive: true });
+    const p = path.join(dir, `live-${++n}.png`);
+    fs.writeFileSync(p, renderDigitsPng(String(3000 + n)));
+    return p;
+  };
   beforeEach(() => { fakeCredentials(); cloudless(); setScopes({}); setMode('vision_first'); clearConversationState(SESSION); getScreenUnderstandingService().rungHealth.clear(); });
   afterEach(async () => { delete globalThis.__nativelyGetLLMHelper; await ollama?.stop(); ollama = null; });
 

@@ -315,7 +315,7 @@ test('security: stealth-tap:start is authorized to the overlay and notes senders
   assert.match(block, /return null;/, 'any other sender gets no target');
   assert.match(
     block,
-    /registerStealthHandler\('stealth-tap:start', \(event: any\) => \{\s*const target = typingTargetOf\(event\);\s*return target \? stealth\.start\(target\) : false;/,
+    /registerStealthHandler\('stealth-tap:start', \(event: any\) => \{\s*const target = typingTargetOf\(event\);\s*return target && !this\.getExamMode\(\) \? stealth\.start\(target\) : false;/,
     'BUG: stealth-tap:start must reject senders that are not the overlay or the notes window — any renderer could ' +
       'otherwise engage the system-wide keyboard hook.',
   );

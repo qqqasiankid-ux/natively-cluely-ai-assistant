@@ -166,8 +166,8 @@ const HANDLER_BLOCK = fs.readFileSync(
   'utf8',
 );
 
-test('set-natively-api-key undoes the auto-promotion when the key is REFUSED', () => {
-  const block = sliceSafeHandleBlock(HANDLER_BLOCK, 'set-natively-api-key');
+test('set-app-api-key undoes the auto-promotion when the key is REFUSED', () => {
+  const block = sliceSafeHandleBlock(HANDLER_BLOCK, 'set-app-api-key');
   assert.ok(block.length > 0, 'precondition: handler block not found — this test is vacuous without it');
 
   assert.match(
@@ -182,8 +182,8 @@ test('set-natively-api-key undoes the auto-promotion when the key is REFUSED', (
   );
 });
 
-test('set-natively-api-key reports a refusal instead of returning unconditional success', () => {
-  const block = sliceSafeHandleBlock(HANDLER_BLOCK, 'set-natively-api-key');
+test('set-app-api-key reports a refusal instead of returning unconditional success', () => {
+  const block = sliceSafeHandleBlock(HANDLER_BLOCK, 'set-app-api-key');
   assert.match(
     block,
     /return keyRejection[\s\S]{0,120}success:\s*false/,
@@ -194,7 +194,7 @@ test('set-natively-api-key reports a refusal instead of returning unconditional 
 test('the no-Pro branch is separate from the refusal branch', () => {
   // A standard-plan key still authenticates against /v1/chat. If the two
   // branches ever collapse, a working standard user gets torn down.
-  const block = sliceSafeHandleBlock(HANDLER_BLOCK, 'set-natively-api-key');
+  const block = sliceSafeHandleBlock(HANDLER_BLOCK, 'set-app-api-key');
   const rejectedAt = block.indexOf('result.keyRejected');
   const noProAt = block.indexOf('Pro not activated');
   assert.ok(rejectedAt >= 0 && noProAt >= 0, 'both branches must exist');

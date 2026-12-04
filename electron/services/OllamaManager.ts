@@ -215,14 +215,19 @@ export class OllamaManager {
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), 1000); // 1s timeout
 
-      const response = await fetch(`${base}/api/tags`, {
-        signal: controller.signal,
-      });
-
-      clearTimeout(timeoutId);
-      return response.ok;
+      try {
+        const response = await fetch(`${base}/api/tags`, {
+          signal: controller.signal,
+        });
+        return response.ok;
+      } catch (error) {
+        // ECONNREFUSED or timeout means it's not running
+        return false;
+      } finally {
+        // Clean cancellation cleanup on both success and failure.
+        clearTimeout(timeoutId);
+      }
     } catch (error) {
-      // ECONNREFUSED or timeout means it's not running
       return false;
     }
   }

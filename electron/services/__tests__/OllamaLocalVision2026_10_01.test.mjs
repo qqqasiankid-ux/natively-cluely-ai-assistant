@@ -29,6 +29,17 @@ const { renderDigitsPng } = require(dist('llm/visionTestImage.js'));
 const { VisionCapabilityStore, __setVisionCapabilityStore } = require(dist('llm/visionCapabilityStore.js'));
 isolateSingletons();
 
+/**
+ * Ollama gets the SAME downscaled JPEG every built-in adapter sends (LLMHelper.processImage), not the raw frame:
+ * a Retina PNG costs a local model compute (and a remote daemon bandwidth) for pixels it resamples away.
+ */
+function assertSentAsScreenJpeg(images) {
+  assert.ok(Array.isArray(images) && images.length === 1, 'exactly one image');
+  assert.equal(typeof images[0], 'string');
+  assert.ok(images[0].startsWith('/9j/'), 'a JPEG (base64 of FF D8 FF)');
+  assert.ok(images[0].length > 100);
+}
+
 // ── 1. Keep on device, and a denied screenshots scope ────────────────────────
 
 describe('"Keep screenshots on this device": the screenshot goes to the Ollama model that reads images', () => {
@@ -47,7 +58,7 @@ describe('"Keep screenshots on this device": the screenshot goes to the Ollama m
     const chat = ollama.chats();
     assert.equal(chat.length, 1);
     assert.equal(chat[0].body.model, 'llava:7b', 'the model the check found must be the model the image is sent to');
-    assert.deepEqual(chat[0].body.messages.at(-1).images, [pngBase64]);
+    assertSentAsScreenJpeg(chat[0].body.messages.at(-1).images);
     assert.deepEqual(h.cloud, [], 'nothing cloud');
     assert.equal(h.ollamaModel, 'qwen2.5:4b', 'the selected text model is not replaced by the vision model');
   });
@@ -114,7 +125,7 @@ describe('an Ollama on ANOTHER machine (OLLAMA_URL)', () => {
     const chat = ollama.chats();
     assert.equal(chat.length, 1);
     assert.equal(chat[0].body.model, 'bakllava:latest');
-    assert.deepEqual(chat[0].body.messages.at(-1).images, [pngBase64]);
+    assertSentAsScreenJpeg(chat[0].body.messages.at(-1).images);
     assert.equal(await h.scopeFallbackAvailable(true), true, 'the indicator answers as it did before');
   });
   test('the old rule judged the selected model by its NAME, and still does for a remote daemon', async () => {
@@ -196,7 +207,7 @@ describe('screenshots scope denied, Ollama selected', () => {
     const chat = ollama.chats();
     assert.equal(chat.length, 1);
     assert.equal(chat[0].body.model, 'llava:7b');
-    assert.deepEqual(chat[0].body.messages.at(-1).images, [pngBase64]);
+    assertSentAsScreenJpeg(chat[0].body.messages.at(-1).images);
     assert.deepEqual(h.cloud, []);
   });
 });
@@ -269,7 +280,7 @@ describe('runVisionRequest("ollama"): the record request, on the wire', () => {
     assert.equal(await h.runVisionRequest('ollama', 'What is on the screen?', SYSTEM, png, {}), 'A terminal with a build error.');
     const [chat] = ollama.chats();
     assert.equal(chat.body.model, 'llava:7b');
-    assert.deepEqual(chat.body.messages.at(-1).images, [pngBase64]);
+    assertSentAsScreenJpeg(chat.body.messages.at(-1).images);
     assert.equal(chat.body.messages[0].content, SYSTEM);
     assert.equal(h.ollamaModel, 'qwen2.5:4b');
   });
@@ -307,7 +318,9 @@ describe('the screen record through the service', () => {
     globalThis.__nativelyGetLLMHelper = () => h;
   };
   const understand = (userAction, mode = 'vision_first') => {
-    const shot = path.join(userData, `record-${++n}.png`);
+    const shotDir = path.join(userData, 'screenshots');
+    fs.mkdirSync(shotDir, { recursive: true });
+    const shot = path.join(shotDir, `record-${++n}.png`);
     fs.writeFileSync(shot, renderDigitsPng(String(2000 + n)));          // a new image each time: no cache hit
     return svc.understand({ imagePaths: [shot], userAction, transcript: 'q', screenUnderstandingMode: mode, providerPolicy: { allowScreenshots: true, localOnly: mode === 'private_vision' } });
   };
@@ -378,7 +391,8 @@ describe('the screen record through the service', () => {
     // remembered for the RECORD meant a screen whose record was cancelled by a
     // quick follow-up was never recorded, however often it was captured again.
     await boot({ 'llava:7b': true }, { reply: 'FATAL E4012' }, 'llava:7b');
-    const shot = path.join(userData, 'same-screen.png');
+    const shot = path.join(userData, 'screenshots', 'same-screen.png');
+    fs.mkdirSync(path.dirname(shot), { recursive: true });
     fs.writeFileSync(shot, renderDigitsPng('7777'));
     const ask = (userAction) => svc.understand({ imagePaths: [shot], userAction, transcript: 'q', screenUnderstandingMode: 'vision_first', providerPolicy: { allowScreenshots: true } });
     const real = h.runVisionRequest;
@@ -404,7 +418,8 @@ describe('the screen record through the service', () => {
     cloudKeys(['gemini']);
     let cloudCalls = 0;
     h.runVisionRequest = function (id, ...rest) { if (id === 'ollama') return real.call(this, id, ...rest); cloudCalls++; return Promise.reject(Object.assign(new Error('503'), { status: 503 })); };
-    const pre = path.join(userData, 'prepass-screen.png');
+    const pre = path.join(userData, 'screenshots', 'prepass-screen.png');
+    fs.mkdirSync(path.dirname(pre), { recursive: true });
     fs.writeFileSync(pre, renderDigitsPng('8888'));
     h.useOllama = false;                                              // a cloud selection, so the pre-pass has cloud rungs
     const prepass = () => svc.understand({ imagePaths: [pre], userAction: 'what_to_say', transcript: 'q', screenUnderstandingMode: 'vision_first', providerPolicy: { allowScreenshots: true } });

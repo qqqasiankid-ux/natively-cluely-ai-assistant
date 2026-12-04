@@ -73,6 +73,15 @@ function installId(): string | undefined {
     }
 }
 
+function undetectableMode(): boolean {
+    try {
+        const { SettingsManager } = require('./SettingsManager') as typeof import('./SettingsManager');
+        return SettingsManager.getInstance().get('isUndetectable') === true;
+    } catch {
+        return false;
+    }
+}
+
 const NATIVELY_API_URL = nativelyApiBase();
 
 const DISPATCH_INTERVAL_MS = 30_000;
@@ -309,7 +318,7 @@ export class UsageOutbox {
             try {
                 res = await fetch(`${NATIVELY_API_URL}/v1/usage/audit`, {
                     method: 'POST',
-                    headers: { 'Content-Type': 'application/json', 'x-natively-key': apiKey },
+                    headers: { 'Content-Type': 'application/json', [undetectableMode() ? 'x-app-key' : 'x-natively-key']: apiKey },
                     body: JSON.stringify({ events: live.map((b) => b.payload) }),
                     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
                 });

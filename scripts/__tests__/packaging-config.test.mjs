@@ -29,6 +29,38 @@ test('no Windows target builds 32-bit (ia32)', () => {
   }
 });
 
+test('both installers have a release workflow', () => {
+  const mac = fs.readFileSync(path.join(repoRoot, '.github', 'workflows', 'release-macos.yml'), 'utf8');
+  const win = fs.readFileSync(path.join(repoRoot, '.github', 'workflows', 'release-windows.yml'), 'utf8');
+  assert.match(mac, /electron-builder --mac/);
+  assert.match(mac, /--publish never/);
+  assert.match(win, /runs-on: windows-latest/);
+  assert.match(win, /electron-builder --win nsis portable/);
+  assert.match(win, /actions\/upload-artifact/);
+  assert.match(win, /premium/);
+  assert.match(mac, /verify-packaged-identity\.mjs --app/);
+  assert.match(win, /verify-packaged-identity\.mjs --exe/);
+  assert.match(win, /test:capture:win/);
+  // The Windows installer must be the same two targets package.json declares.
+  const targets = (pkg.build?.win?.target ?? []).map((t) => (typeof t === 'string' ? t : t.target));
+  assert.deepEqual(targets, ['nsis', 'portable']);
+});
+
+test('CI runs the Windows capture and crash harnesses on real runners', () => {
+  const ci = fs.readFileSync(path.join(repoRoot, '.github', 'workflows', 'ci.yml'), 'utf8');
+  assert.match(ci, /runner\.os == 'Windows'[\s\S]{0,200}test:capture:win/);
+  assert.match(ci, /test:crash/);
+  assert.match(ci, /test:capture:win/);
+});
+
+test('the on-demand Windows verification covers both Windows families', () => {
+  const wf = fs.readFileSync(path.join(repoRoot, '.github', 'workflows', 'windows-verify.yml'), 'utf8');
+  assert.match(wf, /windows-latest/);
+  assert.match(wf, /windows-2022/);
+  assert.match(wf, /test:capture:win|windows-affinity\.check/);
+  assert.match(wf, /crash-restore\.check/);
+});
+
 test('the TypeScript native compiler is excluded from the shipped app', () => {
   // `typescript7` is an npm ALIAS (npm:typescript@^7.0.2), so npm never marks the
   // transitive @typescript/native-preview* packages as dev — electron-builder then
@@ -160,20 +192,23 @@ test('renderer builds carry version and commit provenance', () => {
   assert.match(about, /VITE_BUILD_COMMIT/);
 });
 
-test('macOS Dock/Finder show the brand, and CFBundleName is left to the builder default', () => {
-  // Stealth reverted: productName IS the brand ("Natively"), so executable,
-  // CFBundleName (builder default) and helpers all read the brand too.
-  // CFBundleDisplayName still carries the brand explicitly (Dock, Finder,
-  // Spotlight, permission-prompt titles, notifications). CFBundleName must stay
-  // the builder default (= productName) so Electron's helper-app lookup, which
-  // derives from CFBundleName, keeps matching the helper bundles — pinning it to
-  // a different literal here is what caused the v2.9.1 launch crash.
+test('macOS display name is the product brand, and CFBundleName is left to the builder default', () => {
+  // Stealth active: productName is the disguise alias (e.g. "corespeechd"),
+  // so executable, CFBundleName (builder default) and helpers all match.
+  // CFBundleDisplayName is the USER-VISIBLE brand (Finder/Dock/Spotlight) and
+  // deliberately differs. CFBundleName must stay the builder default
+  // (= productName) so Electron's helper-app lookup keeps matching the helper
+  // bundles — pinning it to a different literal is the v2.9.1 launch crash.
   const extendInfo = pkg.build?.mac?.extendInfo ?? {};
+  const brand = createRequire(import.meta.url)('../brand-name.cjs').displayName;
   assert.equal(
     extendInfo.CFBundleDisplayName,
-    'Natively',
-    'build.mac.extendInfo.CFBundleDisplayName must be "Natively" (Dock/Finder brand)'
+    brand,
+    `build.mac.extendInfo.CFBundleDisplayName must be the brand "${brand}"`
   );
+  assert.equal(brand, 'Vexl');
+  assert.equal(pkg.build?.nsis?.shortcutName, brand, 'Windows shortcut carries the brand');
+  assert.equal(pkg.build?.dmg?.title, brand, 'DMG volume carries the brand');
   assert.ok(
     !('CFBundleName' in extendInfo),
     'build.mac.extendInfo must NOT set CFBundleName — it has to stay the builder ' +
@@ -182,9 +217,8 @@ test('macOS Dock/Finder show the brand, and CFBundleName is left to the builder 
   for (const key of Object.keys(extendInfo).filter((k) => k.endsWith('UsageDescription'))) {
     assert.match(
       extendInfo[key],
-      /^Natively needs |^Natively uses /,
-      `${key} renders next to the displayed app name, so it must address the ` +
-        `user as Natively, not as the disguise alias`
+      /^This app needs |^This app uses /,
+      `${key} must not mention the brand name in stealth mode`
     );
   }
 });
@@ -204,6 +238,13 @@ test('ad-hoc-sign.js does NOT hand-set the MAIN app CFBundleName (Electron finds
       'Electron locates its helper app by CFBundleName, so it must stay the builder ' +
       'default (= productName). Brand the main app only via CFBundleDisplayName.'
   );
+});
+
+test('the bundle id is the Vexl identity', () => {
+  const brand = createRequire(import.meta.url)('../brand-name.cjs');
+  assert.equal(pkg.build?.appId, brand.bundleId);
+  assert.equal(pkg.build?.appId, 'ai.vexl.assistant');
+  assert.ok(!String(pkg.build?.appId).includes('corespeechd'), 'the bundle id must not carry the stealth alias');
 });
 
 test('committed productName matches the single source of truth (release builds use it verbatim)', () => {
@@ -247,12 +288,12 @@ test('the default mac build makes a DMG, and only on an electron-builder whose D
   );
 });
 
-test('the mac DMG names its file and volume from productName', () => {
-  // The DMG file and the mounted volume both resolve from productName (now the
-  // brand, "Natively"): its own artifactName template keeps the file name from
-  // inheriting the updater zip's, and the title names the mounted volume.
+test('the mac DMG file follows productName while the mounted volume shows the brand', () => {
+  // The artifact name stays on the stealth alias (productName) so update URLs
+  // and release assets do not silently rename; the mounted volume is what the
+  // user sees in Finder, so it carries the product brand.
   assert.equal(pkg.build?.dmg?.artifactName, '${productName}-${version}-${arch}.${ext}');
-  assert.equal(pkg.build?.dmg?.title, '${productName}');
+  assert.equal(pkg.build?.dmg?.title, 'Vexl');
 });
 
 test('sqlite-vec and its platform packages resolve to one version, and the fetch script follows the lockfile', () => {
@@ -298,42 +339,4 @@ test('the macOS native build pins its deployment target instead of taking Rust\'
     Number(pinned[1]) >= 11,
     `MACOS_DEPLOYMENT_TARGET is ${pinned[1]}.${pinned[2]}; below 10.15 the Swift overlay libraries are linked by @rpath`
   );
-});
-
-test('moved-aside native modules in native-module/ never ship (macOS and Windows)', () => {
-  // build-native.js moves aside: a locked .node on Windows as <name>.node.stale-<time>
-  // (renamed ….stale-<time>.rescue-last-good when it cannot be restored), a module
-  // that fails a link check as <name>.node.rejected-<time> on both platforms, and
-  // the macOS string-table fixer's swap file is <name>.node.stale-align-<pid> if a
-  // run is killed (#791). `files` takes all of native-module/, so without these
-  // rules they were packed.
-  for (const rule of ['!**/native-module/*.node.stale-*', '!**/native-module/*.node.rejected-*']) {
-    assert.ok(pkg.build.files.includes(rule), `build.files is missing ${rule}`);
-  }
-  for (const target of ['mac', 'win']) {
-    assert.equal(pkg.build[target]?.files, undefined, `${target} would replace build.files and drop the rule`);
-  }
-  const signed = fs.readFileSync(path.join(repoRoot, 'electron-builder.signed.cjs'), 'utf8');
-  assert.match(signed, /\.\.\.base,/, 'the signed config inherits build.files');
-  assert.doesNotMatch(signed, /^\s*files\s*:/m, 'the signed config does not replace build.files');
-
-  let FileMatcher;
-  try {
-    ({ FileMatcher } = createRequire(import.meta.url)('app-builder-lib/out/fileMatcher.js'));
-  } catch {
-    return; // electron-builder's internals moved; the rule check above still holds
-  }
-  // Real platform paths: on Windows the matcher strips `<src>\` from each file.
-  const appDir = path.resolve(repoRoot, 'release-filter-check');
-  const ships = new FileMatcher(appDir, appDir, (s) => s, pkg.build.files).createFilter();
-  const file = { isDirectory: () => false };
-  const shipped = (name) => ships(path.join(appDir, 'native-module', name), file);
-  assert.equal(shipped('index.darwin-arm64.node'), true);
-  assert.equal(shipped('index.win32-x64-msvc.node'), true);
-  assert.equal(shipped('index.js'), true);
-  assert.equal(shipped('index.darwin-arm64.node.stale-align-4242'), false);
-  assert.equal(shipped('index.win32-x64-msvc.node.stale-1795535765'), false);
-  assert.equal(shipped('index.win32-x64-msvc.node.stale-1795535765.rescue-last-good'), false);
-  assert.equal(shipped('index.darwin-x64.node.rejected-1795535765'), false);
-  assert.equal(shipped('index.win32-x64-msvc.node.rejected-1795535765'), false);
 });

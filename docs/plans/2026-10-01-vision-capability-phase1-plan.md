@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- Natively ships on macOS and Windows. Phase 1 adds no OS-specific code, and no task may add a `process.platform` branch.
+- Vexl ships on macOS and Windows. Phase 1 adds no OS-specific code, and no task may add a `process.platform` branch.
 - A screenshot is never sent blind: no `unknown` or `no` answer may become a send where it was not one before.
 - Phase 1 only widens. The characterization test forbids any answer going from "reads images" to "doesn't".
 - Name-list additions must be verified this session (OpenAI model pages or OpenRouter `input_modalities`). Unverified ids stay out: `chatgpt-4o-latest`, `gpt-4.5*`, cloud `gemma-4*`, `mistral-small3.2`.
@@ -138,7 +138,7 @@ Expected: prints counts (OpenRouter ≈ 460, OpenAI ≈ 100, Gemini ≈ 50, Olla
  *
  * Phase 1 moves these decisions onto one resolver (electron/llm/visionResolver.ts).
  * The resolver's own tests prove the resolver; this proves the MOVE: for every
- * real model id in the corpus, in every form Natively stores it (direct,
+ * real model id in the corpus, in every form Vexl stores it (direct,
  * gateway-prefixed, Gemini's `models/` form, Ollama tags), each consumer
  * answers exactly as it did at the base commit, except for the additions listed
  * in INTENDED, each with its reason. Nothing may go from "reads images" to
@@ -174,7 +174,7 @@ const FIXTURE = path.join(__dirname, 'fixtures/visionCorpus2026_10_01.json');
 const fixture = JSON.parse(fs.readFileSync(FIXTURE, 'utf8'));
 
 // Which direct provider would hold an OpenRouter vendor's bare id. Vendors
-// Natively has no direct adapter for fall to 'groq', whose branch is the name
+// Vexl has no direct adapter for fall to 'groq', whose branch is the name
 // table, the same as openai/claude/gemini.
 const DIRECT_KIND = { openai: 'openai', anthropic: 'claude', google: 'gemini', deepseek: 'deepseek' };
 
@@ -325,7 +325,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
  *
  * Measured: OpenAI's o1, o1-pro, o3, o4-mini and gpt-4-turbo read images (OpenAI
  * model pages; OpenRouter input_modalities for o3-pro, o4-mini-high and
- * gpt-4-turbo), and Natively called every one of them text-only. Bare `o1` and
+ * gpt-4-turbo), and Vexl called every one of them text-only. Bare `o1` and
  * `o3` were not even recognised as cloud models. Two Ollama lists had drifted:
  * the one getModelCapabilities used lacked llama4, qwen3-vl, granite3.2-vision
  * and mistral-small3.1, and neither matched Ollama's own `qwen2.5vl` spelling.
@@ -532,7 +532,7 @@ const no = (source) => ({ reads: 'no', source });
 const unknown = { reads: 'unknown', source: null };
 
 describe('decided by the route', () => {
-  test('Natively, Codex and Antigravity always carry the image to a model that reads it', () => {
+  test('Vexl, Codex and Antigravity always carry the image to a model that reads it', () => {
     assert.deepEqual(v('natively', 'natively'), yes('route'));
     assert.deepEqual(v('codex-cli', 'gpt-5.5'), yes('route'));
     assert.deepEqual(v('antigravity', 'antigravity:gemini-3.1-pro'), yes('route'));
@@ -622,7 +622,7 @@ Expected: FAIL with `Cannot find module '…/llm/visionResolver.js'`.
 // question and cannot drift apart again — which is how the two Ollama lists,
 // and the registry's own copies of the 9Router and AgentRouter rules, came to be.
 //
-// Three answers, not two. `unknown` means nothing Natively knows says either
+// Three answers, not two. `unknown` means nothing Vexl knows says either
 // way, which is not "no": treating it as "no" is how every new model family
 // came out text-only. Until the one-time image test lands (phase 3), each
 // CALLER decides what unknown means for it (readsImages' second argument), and
@@ -644,7 +644,7 @@ export interface VisionVerdict {
 
 export interface VisionQuery {
   provider: DirectAssistProvider;
-  /** As Natively stores it: routed for gateways (`agentrouter/gpt-6-astra`), the tag for Ollama. */
+  /** As Vexl stores it: routed for gateways (`agentrouter/gpt-6-astra`), the tag for Ollama. */
   model: string;
 }
 
@@ -673,7 +673,7 @@ export function resolveVision(q: VisionQuery, facts: VisionFacts = {}): VisionVe
     case 'codex-cli':
     case 'antigravity':
       return answer(true, 'route');
-    // Natively's DeepSeek adapter never attaches an image (phase 3 adds it for Flash).
+    // Vexl's DeepSeek adapter never attaches an image (phase 3 adds it for Flash).
     case 'deepseek':
       return answer(false, 'route');
     // An explicit multimodal flag, an {{IMAGE_BASE64}} placeholder, or an OpenAI-compatible body.

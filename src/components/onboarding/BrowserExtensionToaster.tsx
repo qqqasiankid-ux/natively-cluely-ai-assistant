@@ -19,6 +19,7 @@ import { useResolvedTheme } from '../../hooks/useResolvedTheme';
 import chromeArt from '../../assets/cards/chrome.jpg';
 import { GenieModal } from '../ui/GenieModal';
 import { copyText } from '../../lib/copyText';
+import { brandOrNeutral } from '../../lib/brandLabel.ts';
 
 const MIN_VERSION = '2.8.0';
 
@@ -318,7 +319,7 @@ export const BrowserExtensionToaster: React.FC<Props> = ({ isOpen, onDismiss }) 
             fontSize: '12px', fontWeight: 500, letterSpacing: '-0.005em',
             color: INK.quiet, margin: '0 0 22px',
           }}>
-            Natively for Chrome
+            {brandOrNeutral('Natively')} for Chrome
           </motion.div>
 
           {/*

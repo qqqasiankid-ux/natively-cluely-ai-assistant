@@ -364,12 +364,13 @@ test('pictures: the capture reads the calling window\'s own compositor, never th
   assert.ok(!/desktopCapturer|getDisplayMedia/.test(mainSnaps), 'no OS screen capture: content protection would blank it');
 });
 
-test('pictures on disk are encrypted, per app version, and pruned', () => {
-  assert.ok(mainSnaps.includes("safeStorage.encryptString(png.toString('base64'))"));
-  assert.ok(mainSnaps.includes('if (!encrypted()) return true;'), 'without an OS keyring nothing is written');
-  assert.ok(mainSnaps.includes("path.join(root(), app.getVersion()"));
+test('pictures are volatile memory, never persisted, and legacy files are pruned', () => {
+  assert.ok(!mainSnaps.includes('safeStorage'), 'no persisted screenshot encryption is needed');
+  assert.ok(!mainSnaps.includes('fs.writeFile'), 'no screenshot bytes are written to disk');
+  assert.ok(mainSnaps.includes('memory.set(key, Buffer.from(png));'), 'snapshots are owned volatile copies');
+  assert.ok(mainSnaps.includes("fs.rm(path.join(app.getPath('userData'), 'genie-snapshots')"), 'legacy persisted pictures are removed');
   assert.ok(ipc.includes('void pruneOldGenieSnapshots();'));
-  assert.ok(/createHash\('sha256'\)\.update\(key\)/.test(mainSnaps), 'a key never becomes a path');
+  assert.ok(!/createHash\('sha256'\)\.update\(key\)/.test(mainSnaps), 'keys are never used as paths');
 });
 
 test('pictures of Profile Intelligence go when the résumé or JD does', () => {
@@ -609,8 +610,8 @@ test('pictures in memory: this theme only, newest first, held to a budget, least
 
 test('the main process lists pictures oldest first, so the renderer can warm the newest', () => {
   const main = read('../electron/genieSnapshots.ts');
-  assert.ok(/if \(encrypted\(\)\) for \(const e of await loadIndex\(\)\) keys\.add\(e\.key\);\s*for \(const k of memory\.keys\(\)\) keys\.add\(k\);/.test(main));
-  assert.ok(main.includes('others.sort((a, b) => a.savedAt - b.savedAt);'), 'the index is kept in save order');
+  assert.ok(main.includes('return [...memory.keys()];'));
+  assert.ok(main.includes('memory.delete(key);\n  memory.set(key, Buffer.from(png));'), 're-saving moves a key to the newest position');
 });
 
 // ─── Follow-ups to the shadow fix (2026-09-25) ──────────────────

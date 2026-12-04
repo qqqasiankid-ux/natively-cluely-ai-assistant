@@ -45,6 +45,10 @@ change.md
 # be checked in (they re-apply automatically in postinstall). This line
 # keeps them tracked.
 !/patches/*.patch
+# The upstream hardening series (git format-patch) is a release deliverable:
+# a fork must be able to pull it from a fresh clone.
+!/patches/upstream/
+!/patches/upstream/**
 
 # Diagnostic reports (https://nodejs.org/api/report.html)
 report.[0-9]*.[0-9]*.[0-9]*.[0-9]*.json
@@ -91,7 +95,7 @@ dist/
 
 # Compiled Apple Speech helper. Built explicitly for local development and
 # injected per target architecture during electron-builder afterPack.
-/resources/apple-speech/Natively-asr
+/resources/apple-speech/corespeechd-asr
 
 # Compiled Parakeet Neural Engine helper (Apple Silicon), the license notices
 # copied beside it, its SwiftPM build tree, and the FluidAudio source it is
@@ -226,9 +230,6 @@ native-module/*.node
 # previous artifact aside before rebuilding (see the win32 branch there). The
 # leftover is deleted once nothing holds it — usually on the next build.
 native-module/*.node.stale-*
-# A module that fails a link check is kept beside as .rejected-<time> for
-# inspection (checkOrReject in build-native.js).
-native-module/*.node.rejected-*
 
 .github/RepoGuide.md
 
@@ -389,7 +390,10 @@ test-results/
 profileresume/
 playwright-report/
 negotiation-routing-eval/
-benchmarks/
+# benchmarks/ is local scratch, except the token-replay harness (scripts/bench-token-replay.mjs and two electron tests import it)
+benchmarks/*
+!benchmarks/screen-token-replay/
+!benchmarks/screen-token-replay/**
 .playwright-mcp/
 
 
@@ -508,7 +512,11 @@ fixtures/
 # its contents.
 !tests/fixtures/
 !tests/fixtures/**
-tools/
+tools/*
+scripts/intent-benchmark/tools/
+# proctor-sim is tracked source (the compiled .build/bin/obj stay ignored below)
+!/tools/proctor-sim/
+!/tools/proctor-sim/**
 
 # Vision benchmark source documentation + generated reports
 !docs/
@@ -523,6 +531,14 @@ docs/*
 # Per-release notes are published artifacts (linked from the README), not scratch notes.
 !docs/releases/
 !docs/releases/**
+# Audit reports (security / hardening passes) are kept with the code they describe.
+!docs/audit/
+!docs/audit/**
+# Release handoff docs: the five-minute install, the hotkey card, and the
+# upstream/fork update procedure are deliverables, not scratch notes.
+!docs/INSTALL-5MIN.md
+!docs/HOTKEY-CARD.md
+!docs/UPSTREAM.md
 # Usage ledger — the progress file is the mandated handoff contract across three
 # campaigns (16 architectural decisions, 5 open findings, the full forensics
 # record), the architecture doc is the system's specification, and the privacy
@@ -738,3 +754,24 @@ agent-browser.json
 
 # Auto Answer decider graph: a paid, private download (userData), never in the repo or installer
 resources/models/auto-answer-decider/*.onnx
+
+# graft's local graph cache — regenerable, not committed (run `graft build`).
+/graft/
+
+# Secrets and signing material must never be committed (security audit 2026-12-03).
+.env.*
+!.env.example
+*.pem
+*.p12
+*.pfx
+*.key
+*.cer
+*.keystore
+*.mobileprovision
+*.provisionprofile
+
+# proctor-sim: compiled tools and raw frames are regenerated
+/tools/proctor-sim/.build/
+/tools/proctor-sim/win/bin/
+/tools/proctor-sim/win/obj/
+/docs/audit/artifacts/*/images/

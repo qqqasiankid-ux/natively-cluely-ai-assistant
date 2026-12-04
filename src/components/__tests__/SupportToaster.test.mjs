@@ -163,9 +163,10 @@ test('exits are quicker than entrances', () => {
 });
 
 test('copy is present, sentence case, and dash-free', () => {
-  for (const s of ['Support Natively', 'Built by one.', 'Used by thousands.', 'Support the Builder', 'Maybe later']) {
+  for (const s of ['Support the Builder', 'Built by one.', 'Used by thousands.', 'Support the Builder', 'Maybe later']) {
     assert.ok(rendered.includes(s), `missing copy: ${s}`);
   }
+  assert.ok(source.includes("Support {brandOrNeutral('Natively')}"), 'the title is the brand');
   assert.ok(!/textTransform:\s*'uppercase'|\buppercase\b/.test(rendered), 'no tracked-out caps');
   for (const glyph of ['—', '–', '−']) {
     assert.ok(!rendered.includes(glyph), `rendered copy contains ${glyph}`);

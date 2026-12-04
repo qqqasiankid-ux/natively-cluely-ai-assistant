@@ -166,7 +166,7 @@ describe('a Meet group call, saved', () => {
 
         assert.match(calls[0], /Priya Nair:/);
         assert.match(calls[0], /Rob Lane:/);
-        const db = new Database(path.join(tmpDir, 'natively.db'), { readonly: true });
+        const db = new Database(path.join(tmpDir, 'app.db'), { readonly: true });
         const rows = db.prepare('SELECT speaker, speaker_id FROM transcripts WHERE meeting_id = ? ORDER BY timestamp_ms').all('group-1');
         const detailed = JSON.parse(db.prepare('SELECT summary_json FROM meetings WHERE id = ?').get('group-1').summary_json).detailedSummary;
         db.close();

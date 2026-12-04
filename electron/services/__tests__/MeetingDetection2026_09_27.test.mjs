@@ -1,5 +1,5 @@
 // Meeting detection (services/meetingDetection): is a call on, which, and the
-// one "Start Natively?" per call. Both OS branches run here with the platform
+// one "Start Vexl?" per call. Both OS branches run here with the platform
 // injected: macOS names processes by bundle id and path (a browser's audio is
 // a helper inside its .app), Windows by exe path or a packaged family name.
 import test from 'node:test';
@@ -50,7 +50,7 @@ test('macOS: a browser is a call only with a meeting in it', () => {
 
 test('macOS: Natively itself, and unknown recorders, are never a call', () => {
     assert.equal(detectMeeting(input('darwin', [{ pid: 500, path: MAC_SELF.execPath }]).i), null, 'our own pid');
-    assert.equal(detectMeeting(input('darwin', [{ pid: 501, bundleId: 'com.apple.corespeechd.helper', path: '/Applications/Natively.app/Contents/Frameworks/Natively Helper.app/Contents/MacOS/Natively Helper' }]).i), null, 'our own helper');
+    assert.equal(detectMeeting(input('darwin', [{ pid: 501, bundleId: 'ai.vexl.assistant.helper', path: '/Applications/Natively.app/Contents/Frameworks/Natively Helper.app/Contents/MacOS/Natively Helper' }]).i), null, 'our own helper');
     assert.equal(detectMeeting(input('darwin', [{ pid: 28295, path: '/opt/homebrew/Cellar/ffmpeg/8.1.2_1/bin/ffmpeg' }]).i), null, 'a terminal recording (measured shape: no bundle id)');
     assert.equal(detectMeeting(input('darwin', []).i), null);
 });
@@ -179,7 +179,7 @@ test('never shown while prompts are blocked (that call stays unannounced); its S
     mic = []; tick(61_000);
     mic = [{ pid: 700, bundleId: 'us.zoom.xos' }]; tick(1000); tick(5000);
     assert.equal(notes.length, 1, 'the next call is announced');
-    assert.equal(notes[0].title, 'Start Natively?');
+    assert.equal(notes[0].title, 'Start Vexl?');
     assert.equal(notes[0].body, 'A Zoom call started.');
     active = true; notes[0].onStart();
     assert.equal(starts.length, 0);

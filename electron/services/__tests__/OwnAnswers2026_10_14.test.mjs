@@ -202,9 +202,9 @@ describe('the store (profile_own_answers) and what the profile collector serves'
   test('Use approves drafts as they stand: one, or all', () => {
     if (!dbMgr.isAvailable()) return;
     store.storeOwnAnswerDrafts({ strength: 'A.', conflict: 'B.', failure: 'C.' });
-    assert.equal(store.useOwnAnswerDrafts(['strength']), 1);
-    assert.equal(store.useOwnAnswerDrafts(['strength']), 0, 'already the user\'s');
-    assert.equal(store.useOwnAnswerDrafts(), 2);
+    assert.equal(store.applyOwnAnswerDrafts(['strength']), 1);
+    assert.equal(store.applyOwnAnswerDrafts(['strength']), 0, 'already the user\'s');
+    assert.equal(store.applyOwnAnswerDrafts(), 2);
     assert.ok(store.listOwnAnswers().every((r) => r.status === 'saved'));
   });
   test('removing the résumé removes the drafts written from it and keeps what the user saved', () => {

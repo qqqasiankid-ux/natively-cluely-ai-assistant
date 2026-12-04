@@ -48,6 +48,7 @@ import { YEARLY_LIST, YEARLY_SALE, YEARLY_PCT_OFF, yearlySaleLabel } from '../..
 import { PRO_PACKS } from '../../lib/apiPlans.mjs';
 import LenticularGlass from '../glass/LenticularGlass';
 import type { Palette } from '../glass/lenticular';
+import { brandOrNeutral, neutralizeBrandText } from '../../lib/brandLabel.ts';
 
 const FONT = '-apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", system-ui, sans-serif';
 const EASE_CSS = 'cubic-bezier(0.22, 1, 0.36, 1)';
@@ -262,7 +263,7 @@ function buildTiers(now: Date): Tier[] {
       id: 'pack_heavy', name: 'Pro Pack', badge: 'Try it', tab: null,
       blurb: 'Every Pro feature with AI included, for a week of interviews.',
       price: `$${heavy.price}`, was: null, period: 'one-time', note: 'No renewal', noteAccent: false,
-      features: ['Full Natively Pro app', 'AI and transcription included', `${heavy.hours} meeting hours within ${heavy.days} days`],
+      features: ['Full ' + brandOrNeutral('Natively Pro', 'Pro') + ' app', 'AI and transcription included', `${heavy.hours} meeting hours within ${heavy.days} days`],
       cta: 'Get Pro Pack', url: CHECKOUT_URLS.packHeavy,
       featured: false, mesh: 'standard', pattern: 'dots',
     },
@@ -301,7 +302,7 @@ function buildExitTier(): Tier {
     id: 'pack_light', name: 'Light Pack', badge: 'Start here', tab: 'Our lowest way in',
     blurb: 'The smallest way to try Pro with AI included.',
     price: `$${light.price}`, was: null, period: 'one-time', note: 'No renewal', noteAccent: false,
-    features: ['Full Natively Pro app', 'AI and transcription included', `${light.hours} meeting hours within ${light.days} days`],
+    features: ['Full ' + brandOrNeutral('Natively Pro', 'Pro') + ' app', 'AI and transcription included', `${light.hours} meeting hours within ${light.days} days`],
     cta: `Try Pro for $${light.price}`, url: CHECKOUT_URLS.packLight,
     featured: true, mesh: 'pro', pattern: 'rings',
   };
@@ -574,7 +575,7 @@ export function UnlockProPlans({
                       position: 'relative', zIndex: 1, margin: '-32px 10px 0', padding: 14, borderRadius: 16,
                       background: T.well.bg, boxShadow: T.well.shadow,
                     }}>
-                      <p style={{ margin: 0, minHeight: 38, fontSize: 12, lineHeight: 1.55, color: T.inkMuted }}>{tier.blurb}</p>
+                      <p style={{ margin: 0, minHeight: 38, fontSize: 12, lineHeight: 1.55, color: T.inkMuted }}>{neutralizeBrandText(tier.blurb)}</p>
 
                       <p style={{ margin: '10px 0 0', display: 'flex', alignItems: 'baseline', gap: 4, color: T.ink }}>
                         <span style={{ fontSize: 32, fontWeight: 600, letterSpacing: '-0.035em', lineHeight: 1, fontVariantNumeric: 'tabular-nums' }}>{tier.price}</span>
@@ -640,7 +641,7 @@ export function UnlockProPlans({
                       {tier.features.map(f => (
                         <li key={f} style={{ display: 'flex', alignItems: 'baseline', gap: 8, fontSize: 12, lineHeight: 1.45, color: T.inkMuted }}>
                           <Check size={13} aria-hidden style={{ color: MID, flexShrink: 0, transform: 'translateY(2px)' }} />
-                          {f}
+                          {neutralizeBrandText(f)}
                         </li>
                       ))}
                     </ul>

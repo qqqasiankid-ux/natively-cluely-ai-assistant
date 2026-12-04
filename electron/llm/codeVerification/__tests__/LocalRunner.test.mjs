@@ -134,10 +134,10 @@ def f(x):
   maybe('temp dirs are cleaned up after a run (no leak)', async () => {
     const fs = await import('node:fs');
     const os = await import('node:os');
-    const before = fs.readdirSync(os.tmpdir()).filter(d => d.startsWith('natively-verify-')).length;
+    const before = fs.readdirSync(os.tmpdir()).filter(d => d.startsWith('app-verify-')).length;
     await runCase('python', 'def f(x):\n    return x', 'f', tc([1], 1));
     await runCase('python', 'def f(x):\n    while True: pass', 'f', tc([1], 1)); // timeout path
-    const after = fs.readdirSync(os.tmpdir()).filter(d => d.startsWith('natively-verify-')).length;
+    const after = fs.readdirSync(os.tmpdir()).filter(d => d.startsWith('app-verify-')).length;
     assert.ok(after <= before, `temp dirs leaked: before=${before} after=${after}`);
   });
 });

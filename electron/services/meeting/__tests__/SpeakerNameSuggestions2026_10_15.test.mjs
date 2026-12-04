@@ -172,7 +172,7 @@ describe('after a meeting is saved', () => {
         await mp.processAndSaveMeeting({ transcript, usage: [], startTime: start, durationMs: 20_000, context: '', memoryEligibleCount: 6 }, id, { title: 'Acme sync' }, null);
         await Promise.race([named, new Promise((r) => setTimeout(r, 2000))]);
         await new Promise((r) => setTimeout(r, 100));
-        const db = new Database(path.join(tmpDir, 'natively.db'), { readonly: true });
+        const db = new Database(path.join(tmpDir, 'app.db'), { readonly: true });
         const detailed = JSON.parse(db.prepare('SELECT summary_json FROM meetings WHERE id = ?').get(id).summary_json).detailedSummary;
         db.close();
         return { detailed, nameCalls };

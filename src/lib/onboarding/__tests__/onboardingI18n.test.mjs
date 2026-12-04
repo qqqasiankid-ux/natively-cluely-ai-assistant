@@ -33,6 +33,12 @@ function englishStrings() {
   for (const m of demo.matchAll(/const (WHAT_TO_SAY(?:_SHOT)?) = '([^']*)'/g)) out.add(m[2]);
   // tr(cond ? 'a' : 'b') and the plural pair
   for (const m of demo.matchAll(/'(\{n\} screenshots? attached)'/g)) out.add(m[1]);
+  // A brand-bearing title is assembled with brandOrNeutral at render time.
+  if (source['WelcomeScreen.tsx'].includes("tr('Welcome to ' + brandOrNeutral('Natively'))")) out.add('Welcome to Natively');
+  out.delete('Show or hide ');
+  out.add('Show or hide Natively');
+  out.delete('Takes a screenshot so ');
+  out.add('Takes a screenshot so Natively can read what you see.');
   return [...out];
 }
 

@@ -1,5 +1,6 @@
 // electron/audio/whisper/parakeet/downloadFiles.ts
 import fs from 'fs';
+import { once } from 'events';
 import path from 'path';
 
 /** v3 (multilingual). Kept as the default for callers that predate v2. */
@@ -46,6 +47,24 @@ export interface ParakeetDownloadSet {
   /** Commit to download from. Unset = `main`. */
   revision?: string;
   files: readonly ParakeetDownloadFile[];
+}
+
+// A download that delivers nothing for this long is dead. Not a wall-clock cap
+// on the file: 650+ MB on a slow link legitimately takes longer than any fixed
+// total, and aborting it deletes the partial, so it could never finish.
+const DOWNLOAD_IDLE_TIMEOUT_MS = 60_000;
+
+/** Signal for one request that aborts after `idleMs` without `touch()`; `stop()` when done. */
+export function idleWatchdog(idleMs: number = DOWNLOAD_IDLE_TIMEOUT_MS): { signal: AbortSignal; touch(): void; stop(): void } {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const stop = (): void => clearTimeout(timer);
+  const touch = (): void => {
+    stop();
+    timer = setTimeout(() => controller.abort(new Error(`no data for ${idleMs / 1000}s`)), idleMs);
+  };
+  touch();
+  return { signal: controller.signal, touch, stop };
 }
 
 // Measured from the Hugging Face tree API. Only the decoder and vocabulary
@@ -167,15 +186,27 @@ export async function downloadParakeetFiles(
 
     const urlPath = file.split('/').map(encodeURIComponent).join('/');
     const url = `https://huggingface.co/${set.repo}/resolve/${set.revision ?? 'main'}/${urlPath}`;
-    const response = await fetch(url);
+    const idle = idleWatchdog();
+    let response: Response;
+    try { response = await fetch(url, { signal: idle.signal }); } catch (e) { idle.stop(); throw e; }
     if (!response.ok || !response.body) {
+      idle.stop();
       throw new Error(`Failed to download ${file}: HTTP ${response.status}`);
     }
 
     const expectedBytesHeader = response.headers.get('content-length');
     const expectedBytes = expectedBytesHeader !== null ? Number(expectedBytesHeader) : null;
     const partialPath = `${destPath}.partial.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}`;
-    const fileStream = fs.createWriteStream(partialPath);
+    // Open the file NOW rather than letting the stream lazy-open it: destroy()
+    // before that open used to let the open recreate the partial AFTER the
+    // cleanup unlink, leaving an orphan behind on a stalled connection.
+    const partialFd = fs.openSync(partialPath, 'w');
+    const fileStream = fs.createWriteStream(partialPath, { fd: partialFd });
+    // An async stream error (ENOSPC, an antivirus lock, or a disk write finishing after
+    // destroy()) arrives as an 'error' event; unheard it is an uncaughtException that kills
+    // this worker. Recorded here and rethrown from the loop as the download's own error.
+    let writeError: Error | null = null;
+    fileStream.on('error', (e) => { writeError ??= e; });
     let fileBytes = 0;
 
     try {
@@ -183,9 +214,11 @@ export async function downloadParakeetFiles(
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
+        if (writeError) throw writeError;
+        idle.touch();
         fileBytes += value.byteLength;
         if (!fileStream.write(value)) {
-          await new Promise<void>((resolve) => fileStream.once('drain', resolve));
+          await once(fileStream, 'drain'); // rejects if the stream errors meanwhile
         }
         const pct = Math.min(
           99,
@@ -193,6 +226,7 @@ export async function downloadParakeetFiles(
         );
         report(pct);
       }
+      if (writeError) throw writeError;
       fileStream.end();
       await new Promise<void>((resolve, reject) => {
         fileStream.once('finish', resolve);
@@ -217,12 +251,19 @@ export async function downloadParakeetFiles(
         fs.renameSync(partialPath, destPath);
       }
     } catch (downloadErr) {
+      // Close first: an open handle keeps the partial undeletable on Windows.
+      // destroy() before the lazy open() has finished lets the open create the file AFTER the
+      // unlink below, so the delete is repeated once the stream has really closed (never blocks the throw).
+      fileStream.once('close', () => { try { fs.unlinkSync(partialPath); } catch { /* already gone */ } });
+      fileStream.destroy();
       try {
         fs.unlinkSync(partialPath);
       } catch {
         /* ignore */
       }
       throw downloadErr;
+    } finally {
+      idle.stop();
     }
 
     downloadedSoFar += approxBytes;

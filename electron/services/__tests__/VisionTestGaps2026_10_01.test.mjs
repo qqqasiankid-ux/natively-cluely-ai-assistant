@@ -8,7 +8,7 @@
  * boundary, the fallback engine with real attempt counting, and the pre-pass
  * registry's real rung list.
  */
-import { test, describe, beforeEach, afterEach } from 'node:test';
+import { test, describe, beforeEach, afterEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -21,6 +21,7 @@ const require = createRequire(import.meta.url);
 const dist = (p) => path.join(__dirname, '../../../dist-electron/electron', p);
 const electronPath = require.resolve('electron');
 const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'vision-test-gaps-'));
+after(() => { fs.rmSync(userData, { recursive: true, force: true }); }); // it used to leave one directory behind per run
 require.cache[electronPath] = {
   id: electronPath, filename: electronPath, loaded: true,
   exports: { app: { isReady: () => true, getPath: () => userData, getVersion: () => '0.0.0-test' }, safeStorage: { isEncryptionAvailable: () => false },
@@ -30,6 +31,7 @@ const { LLMHelper } = require(dist('LLMHelper.js'));
 const { buildVisionProviders } = require(dist('services/screen/VisionProviderRegistry.js'));
 const { VisionCapabilityStore, __setVisionCapabilityStore, normalizeVisionBaseURL } = require(dist('llm/visionCapabilityStore.js'));
 const { renderDigitsPng, newVisionTestNumber } = require(dist('llm/visionTestImage.js'));
+const imageFs = require(dist('services/screen/imageFs.js')).default;
 
 let store;
 const realRandom = Math.random;
@@ -38,13 +40,19 @@ afterEach(() => { Math.random = realRandom; });
 /** The number the one-time test draws while Math.random is pinned (and the one its confirmation attempt switches to). */
 const SHOWN = newVisionTestNumber(() => 0.5);
 const SHOWN_SECOND = String(1000 + ((Number(SHOWN) - 1000 + 4567) % 9000));
-/** What a model that really reads images would answer for this file: the number in a test image, else a description. */
-const see = (imagePath) => {
-  const bytes = fs.readFileSync(imagePath);
-  for (const n of [SHOWN, SHOWN_SECOND]) if (Buffer.compare(bytes, renderDigitsPng(n)) === 0) return n;
-  return 'a screenshot of an editor';
+/**
+ * The number a model that really reads images would see in this file, or undefined when it is not a test image.
+ * Identified by CONTENT, not by file name: the probe's file used to be `natively-vision-test-*` and is now
+ * `app-vision-test-*` (b8a1eec), so a name check silently classified every test image as a screenshot.
+ * imageFs is the store-aware reader the adapters use (a captured frame names no file).
+ */
+const testNumberIn = (imagePath) => {
+  const bytes = imageFs.readFileSync(imagePath);
+  return [SHOWN, SHOWN_SECOND].find((n) => Buffer.compare(bytes, renderDigitsPng(n)) === 0);
 };
-const isTestImage = (p) => path.basename(p).startsWith('natively-vision-test-');
+/** What a model that really reads images would answer for this file: the number in a test image, else a description. */
+const see = (imagePath) => testNumberIn(imagePath) ?? 'a screenshot of an editor';
+const isTestImage = (p) => testNumberIn(p) !== undefined;
 const settle = (ms = 40) => new Promise((r) => setTimeout(r, ms));
 
 const TIERS = [
@@ -73,7 +81,7 @@ function helper(state) {
   return h;
 }
 const SCREENSHOT = path.join(userData, 'screen.png');
-fs.writeFileSync(SCREENSHOT, renderDigitsPng('1234').subarray(0, 64));        // any bytes that are not a test image
+fs.writeFileSync(SCREENSHOT, renderDigitsPng('1234'));        // a decodable image that is not one of the test numbers (adapters decode through sharp)
 const REQ = { userContent: 'what is this?', message: 'what is this?', imagePaths: [SCREENSHOT], systemPrompt: 's' };
 const run = async (h) => { const out = []; for await (const piece of h.streamVisionWithFallback(REQ)) out.push(piece); return out; };
 
@@ -89,7 +97,7 @@ describe('the on-the-spot test, through the real probe and the real Direct Assis
     assert.deepEqual(calls.map((c) => c.test), [true, false], 'one test image, then the screenshot');
     assert.equal(calls[0].model, 'agentrouter/brand-new');
     assert.equal(store.tested('agentrouter', '', 'brand-new')?.reads, true, 'saved under the WIRE id, where the resolver looks');
-    assert.equal(fs.readdirSync(os.tmpdir()).filter((f) => f.startsWith('natively-vision-test-')).length, 0, 'no test image left behind');
+    assert.equal(fs.readdirSync(os.tmpdir()).filter((f) => f.startsWith('app-vision-test-')).length, 0, 'no test image left behind');
   });
   test('one that cannot: two test images, saved as "no", the screenshot is never sent', async () => {
     const calls = [];

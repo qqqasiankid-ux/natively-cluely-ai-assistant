@@ -14,10 +14,13 @@ import { RECOGNITION_LANGUAGES } from '../config/languages';
 import { RealtimeSilenceTail } from './realtimeSilenceTail';
 import { isEnglishOnlySttModel, sttModelRejectsLanguage, resolveSttModel } from './sttModelCatalog';
 import { probeDeepgramHandshake, deepgramHandshakeVerdict } from './deepgramHandshakeProbe';
+import { jitterMs } from '../utils/retry';
 
 const RECONNECT_BASE_DELAY_MS = 1000;
 const RECONNECT_MAX_DELAY_MS = 30000;
 const RECONNECT_MAX_ATTEMPTS = 10;
+// The SDK's ws client has no handshake timeout; without this a stalled TLS/upgrade never ends.
+const CONNECT_TIMEOUT_MS = 20_000;
 const KEEPALIVE_INTERVAL_MS = 8000;
 
 /**
@@ -56,6 +59,7 @@ export class DeepgramStreamingSTT extends EventEmitter {
 
     private reconnectAttempts = 0;
     private reconnectTimer: NodeJS.Timeout | null = null;
+    private connectTimer: NodeJS.Timeout | null = null;
     // 5s post-connect timer that resets reconnectAttempts so a clean
     // session doesn't inherit the prior session's backoff counter. The
     // setTimeout used to be untracked — its handle was thrown away —
@@ -277,8 +281,20 @@ export class DeepgramStreamingSTT extends EventEmitter {
             const live = this.live;
             let opened = false;
 
+            this.connectTimer = setTimeout(() => {
+                this.connectTimer = null;
+                if (opened || live !== this.live) return;
+                console.warn(`[DeepgramStreaming] No handshake after ${CONNECT_TIMEOUT_MS / 1000}s — abandoning this attempt`);
+                // Detach first: the identity guard then ignores the dead socket's late events.
+                this.live = null;
+                this.isConnecting = false;
+                try { live.requestClose(); } catch { /* already gone */ }
+                if (this.shouldReconnect) this.scheduleReconnect();
+            }, CONNECT_TIMEOUT_MS);
+
             this.live.on(LiveTranscriptionEvents.Open, () => {
                 if (live !== this.live) return; // F-203 stale-connection guard
+                if (this.connectTimer) { clearTimeout(this.connectTimer); this.connectTimer = null; }
                 opened = true;
                 this.isConnecting = false;
                 this.isOpen = true;
@@ -420,10 +436,10 @@ export class DeepgramStreamingSTT extends EventEmitter {
             return;
         }
 
-        const delay = Math.min(
+        const delay = jitterMs(Math.min(
             RECONNECT_BASE_DELAY_MS * Math.pow(2, this.reconnectAttempts),
             RECONNECT_MAX_DELAY_MS
-        );
+        ));
         this.reconnectAttempts++;
 
         console.log(`[DeepgramStreaming] Reconnecting in ${delay}ms (attempt ${this.reconnectAttempts}/${RECONNECT_MAX_ATTEMPTS})...`);
@@ -448,6 +464,10 @@ export class DeepgramStreamingSTT extends EventEmitter {
     }
 
     private clearTimers(): void {
+        if (this.connectTimer) {
+            clearTimeout(this.connectTimer);
+            this.connectTimer = null;
+        }
         if (this.reconnectTimer) {
             clearTimeout(this.reconnectTimer);
             this.reconnectTimer = null;

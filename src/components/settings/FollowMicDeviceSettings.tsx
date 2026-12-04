@@ -8,6 +8,7 @@ import React, { useEffect, useState } from 'react';
 import { Headphones } from 'lucide-react';
 import { useT } from '../../i18n';
 import { SettingsRow, SettingsSwitch } from './SettingsRow';
+import { brandOrNeutral } from '../../lib/brandLabel.ts';
 
 export const FollowMicDeviceSettings: React.FC = () => {
     const t = useT();
@@ -31,8 +32,8 @@ export const FollowMicDeviceSettings: React.FC = () => {
             icon={<Headphones size={20} />}
             title={t("Use the meeting app's microphone")}
             description={enabled
-                ? t('On from your next meeting. When you have not chosen a microphone yourself, Natively records from the one the call app is using.')
-                : t('Off. Natively records from your chosen microphone, or the system default.')}
+                ? t('On from your next meeting. When you have not chosen a microphone yourself, ' + brandOrNeutral('Natively') + ' records from the one the call app is using.')
+                : t('Off. ' + brandOrNeutral('Natively') + ' records from your chosen microphone, or the system default.')}
             descriptionKey={enabled ? 'on' : 'off'}
             control={<SettingsSwitch checked={enabled} onChange={() => void toggle()} label={t("Use the meeting app's microphone")} />}
         />

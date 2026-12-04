@@ -1,3 +1,4 @@
+import { brandOrNeutral } from '../../lib/brandLabel.ts';
 // Copied from natively-website src/components/glass/lenticular.ts (2026-11-07); since then the
 // rib highlight dims over dark grounds (catchLight, 2026-11-09). Pale grounds are unchanged.
 /**
@@ -72,7 +73,7 @@ export const CONCEPTS: Concept[] = [
     surface: "light",
     params: { rib: 12, distortion: 0.9, blur: 0.35, lighting: 0.8, dispersion: 0.3 },
     palettes: [
-      { name: "Natively", colors: ["#FAF7FE", "#DCCDF9", "#C2AAFA", "#E8BDEF", "#A9BBFF"] },
+      { name: brandOrNeutral('Natively'), colors: ["#FAF7FE", "#DCCDF9", "#C2AAFA", "#E8BDEF", "#A9BBFF"] },
       { name: "Dawn", colors: ["#FDF7F4", "#F3D9E6", "#F0B7CF", "#D9C4F5", "#F6D8B8"] },
       { name: "Mist", colors: ["#F6F8FC", "#DCE3F2", "#C4D2F2", "#D8CCEF", "#E2E7F0"] },
     ],

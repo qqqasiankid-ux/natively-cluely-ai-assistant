@@ -5,6 +5,15 @@ import { embeddingSpaceKey } from '../embeddingSpace';
 import { TRIAL_SENTINEL_KEY } from '../../config/constants';
 import { nativelyApiBase } from '../../services/nativelyApiBase';
 
+function undetectableMode(): boolean {
+  try {
+    const { SettingsManager } = require('../../services/SettingsManager') as typeof import('../../services/SettingsManager');
+    return SettingsManager.getInstance().get('isUndetectable') === true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Natively-managed embeddings via POST /v1/embed.
  *
@@ -124,9 +133,9 @@ export class NativelyEmbeddingProvider implements IEmbeddingProvider {
     const h: Record<string, string> = { 'Content-Type': 'application/json' };
     if (this.apiKey === TRIAL_SENTINEL_KEY) {
       if (!this.trialToken) throw new Error('Natively trial token not available for embeddings');
-      h['x-trial-token'] = this.trialToken;
+      h[undetectableMode() ? 'x-auth-token' : 'x-trial-token'] = this.trialToken;
     } else {
-      h['x-natively-key'] = this.apiKey;
+      h[undetectableMode() ? 'x-app-key' : 'x-natively-key'] = this.apiKey;
     }
     // A locally run server under test auth — see e2eLocalTest.ts. Inert unless NATIVELY_E2E=1.
     Object.assign(h, e2eLocalTestHeaderFor(this.baseUrl));

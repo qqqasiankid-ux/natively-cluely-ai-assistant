@@ -14,13 +14,14 @@ import { SettingsNotice, SettingsSwitch, useSettingsTones } from '../SettingsRow
 import type { ConnectorsApi, GmailStatus } from '../../../types/connectors';
 import { FlashNotice, flashOf, type Flash } from './common';
 import { ActionArea, ConnectPill, DisconnectButton, FeatureCard, GlassPill, PlainSection, UsageList } from './parts';
+import { brandOrNeutral, neutralizeBrandText } from '../../../lib/brandLabel.ts';
 
 const capi = (): ConnectorsApi | undefined => window.electronAPI?.connectors;
 
 const USAGE = [
-    'Natively reads only your threads with the people in your meetings, to write their briefs.',
+    brandOrNeutral('Natively') + ' reads only your threads with the people in your meetings, to write their briefs.',
     'Nothing is sent until you press Send with Gmail and confirm.',
-    'Your Google sign-in stays on this computer. Natively talks to Google directly, never through our servers.',
+    'Your Google sign-in stays on this computer. ' + brandOrNeutral('Natively') + ' talks to Google directly, never through our servers.',
     'Pressing Connect opens Google in your browser to confirm permissions.',
 ];
 
@@ -52,14 +53,14 @@ export const GmailPanel: React.FC<{ status: GmailStatus | null; onStatus: (s: Gm
         ? (status.account || t('your Google account'))
         : waiting ? t('Waiting for Google…') : t('Not connected');
     const detail = status.connected
-        ? t('Connected. Natively talks to Google directly.')
+        ? t('Connected. ' + brandOrNeutral('Natively') + ' talks to Google directly.')
         : waiting ? t('Finish signing in to Google in your browser.') : t('Sign in with Google in your browser.');
 
     return (
         <>
             {!available && (
                 <SettingsNotice tone={tones.warn} icon={<AlertCircle size={14} />}>
-                    {t('Gmail is not available in this version of Natively yet.')}
+                    {t('Gmail is not available in this version of ' + brandOrNeutral('Natively') + ' yet.')}
                 </SettingsNotice>
             )}
 
@@ -100,7 +101,7 @@ export const GmailPanel: React.FC<{ status: GmailStatus | null; onStatus: (s: Gm
                 />
             </PlainSection>
 
-            <UsageList title="How Gmail is used" rows={USAGE} />
+            <UsageList title="How Gmail is used" rows={USAGE.map(neutralizeBrandText)} />
         </>
     );
 };

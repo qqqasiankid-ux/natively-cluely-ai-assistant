@@ -152,10 +152,14 @@ describe('createShareLink', () => {
     });
     test('the caller is named: the API key wins, else the trial token, never both (server needs one since 2026-10-17)', async () => {
         const ok = { status: 200, body: { ok: true, id: 'AbCdEfGhIjKl', url: 'https://heynatively.com/s/AbCdEfGhIjKl', revokeToken: 'tok' } };
+        // Header names follow the stealth rule used by every other Natively call (main.ts callerHeaders,
+        // LLMHelper): x-natively-key / x-trial-token normally, x-app-key / x-auth-token while undetectable.
         let f = fakeFetch([ok]);
         await share.createShareLink(payload, OPTS(f.fetchImpl, { installId: 'uuid-1', apiKey: 'natively_sk_abc', trialToken: 'trial_xyz' }));
         assert.equal(f.calls[0].init.headers['x-natively-key'], 'natively_sk_abc');
+        assert.equal(f.calls[0].init.headers['x-app-key'], undefined);
         assert.equal(f.calls[0].init.headers['x-trial-token'], undefined);
+        assert.equal(f.calls[0].init.headers['x-auth-token'], undefined);
         assert.equal(f.calls[0].init.headers['x-install-id'], 'uuid-1');
         f = fakeFetch([ok]);
         await share.createShareLink(payload, OPTS(f.fetchImpl, { trialToken: 'trial_xyz' }));
@@ -163,6 +167,9 @@ describe('createShareLink', () => {
         assert.equal(f.calls[0].init.headers['x-natively-key'], undefined);
         assert.equal(f.calls[0].init.headers['x-install-id'], undefined);
         assert.deepEqual(share.callerHeaders({}), {});
+        // Undetectable: the same two credentials under the neutral names, still never both.
+        assert.deepEqual(share.callerHeaders({ apiKey: 'natively_sk_abc', trialToken: 'trial_xyz', isUndetectable: true }), { 'x-app-key': 'natively_sk_abc' });
+        assert.deepEqual(share.callerHeaders({ trialToken: 'trial_xyz', isUndetectable: true }), { 'x-auth-token': 'trial_xyz' });
     });
     test('a 401 from the server is told as a missing plan or trial, in words', async () => {
         const r = await share.createShareLink(payload, OPTS(fakeFetch([{ status: 401, body: { ok: false, error: 'share_auth_required' } }]).fetchImpl));
@@ -189,6 +196,13 @@ describe('createShareLink', () => {
         const big = { ...payload, transcript: Array.from({ length: 600 }, () => ({ speaker: 'A', text: 'x'.repeat(1900), offsetMs: 0 })) };
         const r = await share.createShareLink(big, OPTS(fetchImpl));
         assert.equal(r.ok, false); assert.equal(r.kind, 'too_large');
+        assert.equal(calls.length, 0);
+    });
+    test('undetectable mode refuses before anything is sent', async () => {
+        const { fetchImpl, calls } = fakeFetch([]);
+        const r = await share.createShareLink(payload, OPTS(fetchImpl, { isUndetectable: true }));
+        assert.equal(r.ok, false);
+        assert.match(r.message, /disabled in undetectable mode/);
         assert.equal(calls.length, 0);
     });
 });

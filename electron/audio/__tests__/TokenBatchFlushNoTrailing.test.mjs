@@ -84,7 +84,10 @@ test('clearImmediate semantics match the patch: a queued flush is cancellable, a
 });
 
 test('intelligence token batch flush cancels its pending setImmediate so trailing tokens cannot land after a final answer', () => {
-  const region = extractAround('const tokenBatches = new Map<BatchKind, any[]>()', 100, 1_800);
+  // Whole-line // comments are dropped (the block carries long rationale comments
+  // between the statements pinned below) and the window covers them (2026-12: 1,800 -> 2,400).
+  const region = extractAround('const tokenBatches = new Map<BatchKind, any[]>()', 100, 2_400)
+    .replace(/^\s*\/\/.*$/gm, '');
 
   assert.ok(
     /let\s+pendingFlushHandle:\s*NodeJS\.Immediate\s*\|\s*null\s*=\s*null/.test(region),

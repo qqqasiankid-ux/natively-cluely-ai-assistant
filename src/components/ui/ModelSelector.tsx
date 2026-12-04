@@ -3,6 +3,7 @@ import { ChevronDown, Check, Cloud, Terminal, Server, Plus } from 'lucide-react'
 import { cloudModelRows, getCodexCliModelDisplayName, STANDARD_CLOUD_MODELS, prettifyModelId } from '../../utils/modelUtils';
 import { useT } from '../../i18n';
 import { ProviderMark } from './ProviderMark';
+import { brandOrNeutral } from '../../lib/brandLabel.ts';
 
 interface ModelSelectorProps {
     currentModel: string;
@@ -56,7 +57,7 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({ currentModel, onSe
                 const cModels: { id: string; name: string; desc: string; provider: string }[] = [];
 
                 if (creds?.hasNativelyKey) {
-                    cModels.push({ id: 'natively', name: 'Natively API', desc: t('Managed AI • Fast execution'), provider: 'natively' });
+                    cModels.push({ id: 'natively', name: brandOrNeutral('Natively API', 'Managed API'), desc: t('Managed AI • Fast execution'), provider: 'natively' });
                 }
                 for (const [prov, cfg] of Object.entries(STANDARD_CLOUD_MODELS)) {
                     if (!cfg.hasKeyCheck(creds)) continue;

@@ -2,7 +2,8 @@
 import { net } from "electron";
 
 const RELEASE_NOTE_BULLET_SECTIONS = new Set(["What's New", "Improvements", "Fixes", "Technical"]);
-const GITHUB_REQUEST_TIMEOUT_MS = 10000;
+/** ONE deadline for the whole lookup, both tag spellings included. */
+const GITHUB_LOOKUP_DEADLINE_MS = 6000;
 
 export interface ReleaseNoteSection {
     title: string;
@@ -19,6 +20,7 @@ export interface ParsedReleaseNotes {
 
 export class ReleaseNotesManager {
     private static instance: ReleaseNotesManager;
+    public isUndetectable = false;
     private cachedNotes: ParsedReleaseNotes | null = null;
     private readonly repoOwner = "Natively-AI-assistant";
     private readonly repoName = "natively-cluely-ai-assistant";
@@ -33,6 +35,7 @@ export class ReleaseNotesManager {
     }
 
     public async fetchReleaseNotes(version: string, forceRefresh = false): Promise<ParsedReleaseNotes | null> {
+        if (this.isUndetectable) return null;
         if (!forceRefresh && this.cachedNotes && this.cachedNotes.version === version) {
             console.log("[ReleaseNotesManager] Returning cached release notes for", version);
             return this.cachedNotes;
@@ -42,11 +45,25 @@ export class ReleaseNotesManager {
 
         try {
             // Tags are published as both "v2.8.8" and "V2.8.8", and the tags
-            // endpoint is case-sensitive: try each spelling until one exists.
-            let response: string | null = null;
-            for (const url of this.buildReleaseUrls(version)) {
-                response = await this.makeRequest(url);
-                if (response) break;
+            // endpoint is case-sensitive: ask for both at once under one shared
+            // deadline; the first answer wins and cancels the other.
+            const lookup = new AbortController();
+            const deadline = setTimeout(() => lookup.abort(), GITHUB_LOOKUP_DEADLINE_MS);
+            let response: string | null;
+            try {
+                response = await new Promise<string | null>((resolve) => {
+                    const requests = this.buildReleaseUrls(version).map((url) => this.makeRequest(url, lookup.signal));
+                    let pending = requests.length;
+                    for (const request of requests) {
+                        request.catch(() => null).then((body) => { // a throwing net.request counts as "no answer"; nothing may go unhandled
+                            if (body) resolve(body);
+                            else if (--pending === 0) resolve(null);
+                        });
+                    }
+                });
+            } finally {
+                clearTimeout(deadline);
+                lookup.abort(); // the loser, or nothing left to cancel
             }
 
             if (!response) {
@@ -148,22 +165,24 @@ export class ReleaseNotesManager {
         return null;
     }
 
-    private makeRequest(url: string): Promise<string | null> {
+    private makeRequest(url: string, signal: AbortSignal): Promise<string | null> {
         return new Promise((resolve) => {
             let settled = false;
             const finish = (value: string | null) => {
                 if (settled) return;
                 settled = true;
-                clearTimeout(timeout);
+                signal.removeEventListener('abort', onAbort);
                 resolve(value);
             };
 
             const request = net.request(url);
-            const timeout = setTimeout(() => {
-                console.warn(`[ReleaseNotesManager] Request timed out for ${url}`);
+            const onAbort = () => {
+                if (!settled) console.warn(`[ReleaseNotesManager] Request cancelled (deadline or answered elsewhere) for ${url}`);
                 request.abort();
                 finish(null);
-            }, GITHUB_REQUEST_TIMEOUT_MS);
+            };
+            if (signal.aborted) return onAbort();
+            signal.addEventListener('abort', onAbort, { once: true });
 
             request.on('response', (response) => {
                 if (response.statusCode !== 200) {

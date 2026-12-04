@@ -151,8 +151,8 @@ test('the notepad as a preview: talks to nothing, no drag handle, takes no click
 
 test('Settings › Overlay: the switcher at the top picks what meetings open, and the notepad side shows the real page', () => {
   const settings = read('src/components/settings/OverlaySettings.tsx');
-  assert.match(settings, /label: 'Natively overlay'/);
-  assert.match(settings, /label: 'Natively notepad'/);
+  assert.match(settings, /label: brandOrNeutral\('Natively'\) \+ ' overlay'/);
+  assert.match(settings, /label: brandOrNeutral\('Natively'\) \+ ' notepad'/);
   assert.match(settings, /role="radiogroup"/);
   assert.match(settings, /window\.electronAPI\?\.setMeetingSurface\?\.\(next\)/);
   assert.match(settings, /<NotesWindow preview=\{NOTEPAD_SAMPLE\} \/>/);
@@ -278,8 +278,7 @@ test('notepad telemetry: every action the notepad reports is in the catalogue, a
   // Only a fixed name, the phase and a recipe id leave the renderer.
   assert.match(read('src/components/NotesWindow.tsx'), /funnelTrack\?\.\('notepad_used', \{ action, phase, \.\.\.\(recipe \? \{ recipe: recipe\.replace\(\/-\/g, '_'\) \} : \{\}\) \}\)/);
   const ipc = read('electron/ipcHandlers.ts');
-  // The renderer may send notepad_used (the list also grew purchase_reason, 2026-12-04).
-  assert.match(ipc, /RENDERER_FUNNEL_EVENTS = new Set\(\[[^\]]*'notepad_used'[^\]]*\]\);/);
+  assert.match(ipc, /'answer_failed', 'notepad_used'\]\);/);
   assert.match(ipc, /funnelTelemetry\.meetingSurfaceSet\(before, surface\)/);
 });
 

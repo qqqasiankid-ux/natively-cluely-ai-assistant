@@ -5,6 +5,11 @@ import { embeddingSpaceKey } from '../embeddingSpace';
 const DEFAULT_MODEL = 'nomic-embed-text';
 const DEFAULT_DIMENSIONS = 768;
 
+// A cold model load on CPU can take tens of seconds, so embeds get a long
+// bound; the availability probe only lists tags and must answer fast.
+const EMBED_REQUEST_TIMEOUT_MS = 60_000;
+const TAGS_REQUEST_TIMEOUT_MS = 5_000;
+
 export class OllamaEmbeddingProvider implements IEmbeddingProvider {
   /**
    * Which Ollama models take nomic's `search_document:` / `search_query:` task
@@ -66,7 +71,7 @@ export class OllamaEmbeddingProvider implements IEmbeddingProvider {
   async isAvailable(): Promise<boolean> {
     try {
       // Check if Ollama is running AND the model is pulled
-      const res = await fetch(`${this.baseUrl}/api/tags`);
+      const res = await fetch(`${this.baseUrl}/api/tags`, { signal: AbortSignal.timeout(TAGS_REQUEST_TIMEOUT_MS) });
       if (!res.ok) return false;
       const data = await res.json();
       return data.models?.some((m: any) => m.name.startsWith(this.model)) ?? false;
@@ -85,7 +90,8 @@ export class OllamaEmbeddingProvider implements IEmbeddingProvider {
     const res = await fetch(`${this.baseUrl}/api/embeddings`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model: this.model, prompt: prefixed })
+      body: JSON.stringify({ model: this.model, prompt: prefixed }),
+      signal: AbortSignal.timeout(EMBED_REQUEST_TIMEOUT_MS),
     });
     if (!res.ok) throw new Error(`Ollama embedding failed: ${res.statusText}`);
     const data = await res.json();
@@ -100,7 +106,8 @@ export class OllamaEmbeddingProvider implements IEmbeddingProvider {
     const res = await fetch(`${this.baseUrl}/api/embeddings`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model: this.model, prompt: prefixed })
+      body: JSON.stringify({ model: this.model, prompt: prefixed }),
+      signal: AbortSignal.timeout(EMBED_REQUEST_TIMEOUT_MS),
     });
     if (!res.ok) throw new Error(`Ollama query embedding failed: ${res.statusText}`);
     const data = await res.json();

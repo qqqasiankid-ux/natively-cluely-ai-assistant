@@ -411,3 +411,26 @@ test('a forgiven clamped miss is timestamped, and the second one cools', () => {
   assert.match(src, /\(nowMs\(\) - prior\.clampedAt\) <= CLAMP_MISS_WINDOW_MS/);
   assert.match(src, /if \(misses > 1\) noteRungFailure\(/, 'the second miss must cool the rung');
 });
+
+test('chain securely cleans up its optimized output after provider completion', async () => {
+  const runVisionFallback = await loadChain();
+  const Optimizer = await loadOptimizer();
+  const optimizer = new Optimizer();
+  const img = await ensureFixture();
+  let optimizedPath;
+
+  const result = await runVisionFallback({
+    imagePath: img,
+    mode: 'vision_first',
+    providers: [makeFakeProvider({ invoke: async ({ optimized }) => { optimizedPath = optimized.path; return 'done'; } })],
+    systemPrompt: 'sys',
+    userPrompt: 'user',
+    optimizer,
+  });
+
+  assert.equal(result.ok, true);
+  assert.ok(optimizedPath);
+  await assert.rejects(() => fs.access(optimizedPath));
+  assert.equal(optimizer.getCacheStats().ownedFiles, 0);
+  await optimizer.cleanupAll();
+});

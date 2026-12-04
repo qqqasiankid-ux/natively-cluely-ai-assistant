@@ -24,6 +24,24 @@ export type OAuthCallbackProvider = 'codex' | 'antigravity' | 'calendar' | 'outl
 export type ConnectorCallbackProvider = 'slack' | 'notion' | 'hubspot' | 'salesforce' | 'attio';
 const CONNECTORS: readonly string[] = ['slack', 'notion', 'hubspot', 'salesforce', 'attio'];
 
+/** Undetectable mode must not name the app on a page anyone can read over the
+ *  user's shoulder. Lazy + guarded: this module is pure for tests/preview,
+ *  where settings are unreadable. */
+function undetectableMode(): boolean {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { SettingsManager } = require('../SettingsManager') as typeof import('../SettingsManager');
+    return SettingsManager.getInstance().get('isUndetectable') === true;
+  } catch {
+    return false;
+  }
+}
+
+/** The name the page may show: generic while undetectable. */
+function pageAppName(): string {
+  return undetectableMode() ? 'the app' : 'Vexl';
+}
+
 /**
  * `returned`  — the code reached Natively; the token exchange runs after this
  *               page is sent (Codex, Antigravity), so it must not claim success.
@@ -112,34 +130,35 @@ const DONE_GLYPH = '<svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stro
 
 function copyFor(provider: OAuthCallbackProvider, outcome: OAuthCallbackOutcome) {
   const p = PROVIDERS[provider];
+  const appName = pageAppName();
   if (outcome.kind === 'error') {
     return {
-      title: 'Couldn’t sign in · Natively',
+      title: `Couldn’t sign in · ${appName}`,
       headline: 'Couldn’t sign in',
-      sub: 'Nothing was connected. Try again from Natively.',
+      sub: `Nothing was connected. Try again from ${appName}.`,
       status: 'Not connected',
       reason: outcome.reason?.trim() || 'The sign-in response was incomplete.',
     };
   }
   if (outcome.kind === 'connected') {
     return {
-      title: `${p.name} connected · Natively`,
+      title: `${p.name} connected · ${appName}`,
       headline: `${p.name} connected`,
       sub: provider === 'calendar' || provider === 'outlook-calendar'
-        ? 'Your upcoming meetings will show up in Natively.'
+        ? `Your upcoming meetings will show up in ${appName}.`
         : provider === 'gmail'
           ? 'Follow-ups and meeting briefs can now use Gmail. Nothing is sent until you press Send.'
         : CONNECTORS.includes(provider)
           ? `Meeting notes can now go to ${p.name}. Nothing is sent until you press Send.`
-          : `Natively can now use your ${p.account} account.`,
+          : `${appName} can now use your ${p.account} account.`,
       status: 'Connected',
       reason: null,
     };
   }
   return {
-    title: `Signed in to ${p.account} · Natively`,
+    title: `Signed in to ${p.account} · ${appName}`,
     headline: `Signed in to ${p.account}`,
-    sub: 'Natively is finishing setup. Head back to the app.',
+    sub: `${appName} is finishing setup. Head back to the app.`,
     status: 'Signed in',
     reason: null,
   };
@@ -281,7 +300,8 @@ export function renderOAuthCallbackPage(
   // The browser runs on the machine that answered, so the server's platform
   // is the reader's platform.
   const closeKeys = platform === 'darwin' ? '⌘W' : 'Ctrl+W';
-  const details = `Natively sign-in: ${p.name}\nReason: ${copy.reason ?? ''}`;
+  const appName = pageAppName();
+  const details = `${appName} sign-in: ${p.name}\nReason: ${copy.reason ?? ''}`;
   const extra = copy.reason
     ? `<div class="reason reveal">${escapeHtml(copy.reason)}</div>`
     : '';
@@ -304,14 +324,14 @@ export function renderOAuthCallbackPage(
 <div class="aura" aria-hidden="true"></div>
 <main class="card" role="status">
   <div class="icons">
-    <img class="app-icon" src="${NATIVELY_APP_ICON_DATA_URI}" alt="Natively" width="76" height="76">
+    <img class="app-icon" src="${NATIVELY_APP_ICON_DATA_URI}" alt="${escapeHtml(appName)}" width="76" height="76">
     <span class="badge ${mark.tile}">${mark.svg}</span>
   </div>
   <div class="copy">
     <h1 class="reveal">${escapeHtml(copy.headline)}</h1>
     <p class="sub reveal">${escapeHtml(copy.sub)}</p>
     <div class="row reveal">
-      <span class="who"><b>${escapeHtml(p.name)}</b><small>${escapeHtml(p.detail)}</small></span>
+      <span class="who"><b>${escapeHtml(p.name)}</b><small>${escapeHtml(p.detail.replace(/Natively/g, appName))}</small></span>
       <span class="status">${state === 'error' ? ALERT_GLYPH : CHECK_GLYPH}${escapeHtml(copy.status)}</span>
     </div>
     ${extra}

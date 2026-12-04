@@ -52,7 +52,7 @@ function makePersistence(calls) {
 }
 
 function readMeeting(id) {
-    const db = new Database(path.join(tmpDir, 'natively.db'), { readonly: true });
+    const db = new Database(path.join(tmpDir, 'app.db'), { readonly: true });
     try {
         const row = db.prepare('SELECT calendar_event_id, calendar_event_json, source, summary_json FROM meetings WHERE id = ?').get(id);
         const speakers = db.prepare('SELECT speaker FROM transcripts WHERE meeting_id = ? ORDER BY timestamp_ms').all(id).map((r) => r.speaker);

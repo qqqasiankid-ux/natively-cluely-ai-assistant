@@ -3,6 +3,7 @@ import { AnimatePresence, motion, useReducedMotion, type Transition } from 'fram
 import { AlertCircle, ArrowRight, Check, Loader2, Mail, X } from 'lucide-react';
 import { useT } from '../../i18n';
 import '../../ui-components/LiquidGlassButton.css';
+import { brandOrNeutral } from '../../lib/brandLabel.ts';
 
 /**
  * "Lost your key?": a quiet text button at the right of the activation card's
@@ -95,7 +96,7 @@ export function KeyResendHelp({ open, onClose }: { open: boolean; onClose: (from
       ? t('Too many tries. Please try again in an hour.')
       : code === 'invalid_email'
         ? t("That doesn't look like an email address.")
-        : t("Couldn't reach Natively. Check your connection and try again.");
+        : t("Couldn't reach " + brandOrNeutral('Natively') + ". Check your connection and try again.");
 
   const send = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -108,7 +109,7 @@ export function KeyResendHelp({ open, onClose }: { open: boolean; onClose: (from
     setSending(true);
     setError(null);
     try {
-      const r = await window.electronAPI?.resendNativelyKey?.(address);
+      const r = await window.electronAPI?.resendKey?.(address);
       if (r?.ok) setPhase('sent');
       else setError(errorText(r?.error));
     } catch {
@@ -210,7 +211,7 @@ export function KeyResendHelp({ open, onClose }: { open: boolean; onClose: (from
                     <span className="natively-key-resend-check" aria-hidden="true">
                       <Check size={9} strokeWidth={3} />
                     </span>
-                    <span>{t("If that email has a Natively API key or Pro license, it's on its way. Check Spam and Promotions too.")}</span>
+                    <span>{t("If that email has a " + brandOrNeutral('Natively API', 'Managed API') + " key, it's on its way. Check Spam and Promotions too.")}</span>
                   </motion.p>
                 )}
               </AnimatePresence>

@@ -152,7 +152,7 @@ describe('the wire, through the shared client', () => {
 
     assert.equal(calls.length, 1);
     assert.match(calls[0].url, /\/v1\/rerank$/);
-    // Bearer, not x-natively-key: the shared client sends only Authorization,
+    // Bearer, not x-app-key: the shared client sends only Authorization,
     // and the server's getKey() strips the `Bearer ` prefix. That is why this
     // needed no second client — and why a TRIAL cannot use it, since a trial
     // authenticates with a paired x-trial-token header instead.

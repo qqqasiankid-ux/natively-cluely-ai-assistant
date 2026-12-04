@@ -12,6 +12,15 @@
 
 import type { EmbeddingCatalogModel } from './embeddingCatalog';
 
+function undetectableMode(): boolean {
+  try {
+    const { SettingsManager } = require('../services/SettingsManager') as typeof import('../services/SettingsManager');
+    return SettingsManager.getInstance().get('isUndetectable') === true;
+  } catch {
+    return false;
+  }
+}
+
 const LIST_TIMEOUT_MS = 10_000;
 const PROBE_TIMEOUT_MS = 20_000;
 const DEFAULT_BASE_URL = 'https://openrouter.ai/api/v1';
@@ -25,8 +34,10 @@ export interface OpenRouterListOptions {
 
 function headers(apiKey?: string): Record<string, string> {
   const h: Record<string, string> = {
-    'HTTP-Referer': 'https://natively.software',
-    'X-Title': 'Natively',
+    ...(undetectableMode() ? {} : {
+      'HTTP-Referer': 'https://natively.software',
+      'X-Title': 'Natively',
+    }),
   };
   if (apiKey) h.Authorization = `Bearer ${apiKey}`;
   return h;

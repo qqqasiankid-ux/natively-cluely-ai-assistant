@@ -8,6 +8,7 @@ import { useT } from '../../i18n';
 import { planStepTitle } from '../../lib/onboarding/firstRunGuide.mjs';
 import { GuideCard, type GuideListRow } from './GuideCard';
 import { guideOn, useGuide } from './useGuide';
+import { brandOrNeutral } from '../../lib/brandLabel.ts';
 
 type TrialLeft = { ms: number | null; over: boolean };
 
@@ -130,7 +131,7 @@ export const SettingsGuide: React.FC = () => {
         dx={60}
         stepId="plans"
         title={title}
-        body={`${left}${tr('Pick a plan on the right to keep Natively Pro. Or use your own AI keys, free.')}`}
+        body={`${left}${tr('Pick a plan on the right to keep ' + brandOrNeutral('Natively Pro', 'Pro') + '. Or use your own AI keys, free.')}`}
         action={{ label: tr('Use my own keys'), onClick: () => dispatch({ type: 'own_keys' }) }}
         done={justDone}
         onSkip={skip}
@@ -152,7 +153,7 @@ export const SettingsGuide: React.FC = () => {
         width={320}
         dx={60}
         stepId="keys"
-        title={tr('Set up Natively your way.')}
+        title={tr('Set up ' + brandOrNeutral('Natively') + ' your way.')}
         body={tr('An AI provider is all you need. Speech-to-text and retrieval make it better.')}
         list={rows}
         action={{ label: tr('Done'), onClick: () => dispatch({ type: 'keys_done' }), disabled: !setup.ai }}

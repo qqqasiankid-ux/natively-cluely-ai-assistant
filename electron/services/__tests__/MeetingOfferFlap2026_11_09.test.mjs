@@ -1,4 +1,4 @@
-// One call, one "Start Natively?" (2026-11-09). Before, a Zoom call that
+// One call, one "Start Vexl?" (2026-11-09). Before, a Zoom call that
 // released the microphone for one poll (a mute) withdrew its offer and raised a
 // new notification when it was seen again; a failed native read made every
 // call look gone at once; "Not now" held only until the call was gone a
@@ -221,7 +221,7 @@ test('win32: a toast that timed out into the Action Center stays closable, and i
 test('darwin: any close is the user\'s Not now, and the notification is forgotten', () => {
     withFakeElectron((made) => {
         let dismissed = 0;
-        wire.electronNotify({ title: 'Start Natively?', body: 'x', action: 'Start Natively', onStart: () => {}, onDismiss: () => { dismissed++; } }, 'darwin');
+        wire.electronNotify({ title: 'Start Vexl?', body: 'x', action: 'Start Vexl', onStart: () => {}, onDismiss: () => { dismissed++; } }, 'darwin');
         made[0].emit('close', {});
         assert.equal(dismissed, 1);
         wire.closeDetectedNotification();
@@ -232,7 +232,7 @@ test('darwin: any close is the user\'s Not now, and the notification is forgotte
 test('win32: the user closing the toast is Not now; timing out is not', () => {
     withFakeElectron((made) => {
         let dismissed = 0;
-        const n = { title: 'Start Natively?', body: 'x', action: 'Start Natively', onStart: () => {}, onDismiss: () => { dismissed++; } };
+        const n = { title: 'Start Vexl?', body: 'x', action: 'Start Vexl', onStart: () => {}, onDismiss: () => { dismissed++; } };
         wire.electronNotify(n, 'win32');
         made[0].emit('close', { reason: 'timedOut' });
         assert.equal(dismissed, 0);
